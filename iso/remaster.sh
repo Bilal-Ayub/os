@@ -10,14 +10,16 @@
 #
 # What it does:
 #   1. unpack casper/minimal.squashfs (the installed system) and chroot into it;
-#   2. apt-install escrow, escrow-shims, escrow-branding (+ git, apparmor,
-#      llama.cpp-tools), add the model and its sandboxed service, Xfce/LightDM
-#      wallpaper defaults;
+#   2. apt-install escrow, escrow-shims, escrow-branding, escrow-desktop (+ git,
+#      apparmor, fastfetch, llama.cpp-tools), add the model and its sandboxed
+#      service;
 #   3. repack it, and fix the live layer (minimal.live.squashfs): it carries its
 #      own dpkg status and linker cache, which would hide what step 2 installed;
-#   4. rename the GRUB entries and .disk/info, update sizes, manifests and
-#      md5sum.txt, and write a new ISO with xorriso, replaying the original
-#      boot setup (BIOS + UEFI, Secure Boot shim untouched).
+#   4. boot chain: the Escrow GRUB theme on the disc, the Escrow Plymouth theme
+#      patched into the live initrd (iso/patch-initrd.py), renamed GRUB entries
+#      and .disk/info;
+#   5. update sizes, manifests and md5sum.txt, and write a new ISO with xorriso,
+#      replaying the original boot setup (BIOS + UEFI, Secure Boot shim untouched).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,7 +39,9 @@ die() { echo "remaster: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run with sudo"
 for t in xorriso unsquashfs mksquashfs python3; do command -v $t >/dev/null || die "$t is missing (sudo apt install xorriso squashfs-tools)"; done
 [ -f "$ISO_IN" ] || die "no ISO at $ISO_IN"
-DEBS=("$REPO"/build/escrow_"$VERSION"_all.deb "$REPO"/build/escrow-shims_"$VERSION"_all.deb "$REPO"/build/escrow-branding_"$VERSION"_all.deb)
+DEBS=("$REPO"/build/escrow_"$VERSION"_all.deb "$REPO"/build/escrow-shims_"$VERSION"_all.deb
+      "$REPO"/build/escrow-branding_"$VERSION"_all.deb "$REPO"/build/escrow-desktop_"$VERSION"_all.deb)
+python3 -c 'import compression.zstd' 2>/dev/null || die "python3 >= 3.14 is needed (iso/patch-initrd.py)"
 for d in "${DEBS[@]}"; do [ -f "$d" ] || die "missing $d: run packaging/build-debs.sh first"; done
 if [ "$MODEL" != none ] && [ ! -f "$MODEL" ]; then echo "remaster: no model at $MODEL; building without it"; MODEL=none; fi
 
@@ -62,6 +66,7 @@ xorriso -osirrox on -indev "$ISO_IN" \
     -extract /boot/grub/loopback.cfg "$ISOFILES/loopback.cfg" \
     -extract /.disk/info "$ISOFILES/info" \
     -extract /md5sum.txt "$ISOFILES/md5sum.txt" \
+    -extract /casper/initrd "$WORK/initrd.orig" \
     -extract /casper/$BASE.squashfs "$WORK/$BASE.squashfs" \
     -extract /casper/$LIVE.squashfs "$WORK/$LIVE.squashfs" 2>&1 | tail -1
 chmod -R u+w "$ISOFILES"
@@ -86,7 +91,7 @@ cat /etc/resolv.conf > "$ROOT/etc/resolv.conf"
 printf '#!/bin/sh\nexit 101\n' > "$ROOT/usr/sbin/policy-rc.d"; chmod 755 "$ROOT/usr/sbin/policy-rc.d"
 mkdir -p "$ROOT/tmp/escrow-debs"
 cp "${DEBS[@]}" "$ROOT/tmp/escrow-debs/"
-EXTRA="git apparmor"
+EXTRA="git apparmor fastfetch fonts-dejavu-core plymouth"
 [ "$MODEL" != none ] && EXTRA="$EXTRA llama.cpp-tools"
 # The image's own sources include file:/cdrom (valid only when booted from the
 # disc), so the build uses a temporary, signed archive list and leaves those alone.
@@ -117,23 +122,17 @@ install -D -m 0644 "$REPO/iso/files/var-lib-escrow.mount" "$ROOT/etc/systemd/sys
 mkdir -p "$ROOT/etc/systemd/system/local-fs.target.wants"
 ln -sf /etc/systemd/system/var-lib-escrow.mount "$ROOT/etc/systemd/system/local-fs.target.wants/var-lib-escrow.mount"
 
-# Desktop: the Xfce wallpaper and dark theme are set per user at first login by escrow-branding's
-# autostart helper (xfdesktop 4.20 has no system-wide image key to edit).
-# LightDM greeter: wallpaper and dark theme (Greybird-dark ships with Xubuntu):
-WP=/usr/share/backgrounds/escrow/escrow-wallpaper.jpg
-if [ -d "$ROOT/etc/lightdm" ]; then
-    mkdir -p "$ROOT/etc/lightdm/lightdm-gtk-greeter.conf.d"
-    { printf '[greeter]\nbackground=%s\n' "$WP"
-      [ -d "$ROOT/usr/share/themes/Greybird-dark" ] && echo "theme-name=Greybird-dark"
-    } > "$ROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/90-escrow.conf"
-fi
-# The installed system's GRUB menu: written by update-grub on install, reads grub.d/escrow.cfg.
+# The look comes from the packages: escrow-branding (GRUB theme + grub.d for installed
+# systems, Plymouth theme, LightDM greeter conf, wallpapers, per-user Xfce look at first
+# login) and escrow-desktop (Escrow Center, notifications, Welcome, panel launcher, Super+Esc).
+grep -q "^Theme=escrow" "$ROOT/etc/plymouth/plymouthd.conf" 2>/dev/null ||
+    printf '[Daemon]\nTheme=escrow\n' >> "$ROOT/etc/plymouth/plymouthd.conf"
 
 chroot "$ROOT" sh -c 'apt-get clean; rm -rf /var/lib/apt/lists/* /tmp/escrow-debs'
 rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/resolv.conf"
 [ -e "$WORK/resolv.conf.orig" ] || [ -L "$WORK/resolv.conf.orig" ] && mv "$WORK/resolv.conf.orig" "$ROOT/etc/resolv.conf"
 chroot "$ROOT" dpkg-query -W --showformat='${Package}\t${Version}\n' > "$WORK/$BASE.manifest"
-grep -E '^(escrow|llama|git|apparmor)' "$WORK/$BASE.manifest" || true
+grep -E '^(escrow|llama|git|apparmor|fastfetch|plymouth)' "$WORK/$BASE.manifest" || true
 cleanup
 cp "$ROOT/var/lib/dpkg/status" "$WORK/status.after"
 
@@ -211,12 +210,25 @@ sed -i "s/^  size: [0-9]*/  size: $BASE_SIZE/" "$ISOFILES/install-sources.yaml"
 sed -i -e 's/Xubuntu Minimal/Escrow OS (Xubuntu Minimal base)/' -e 's/A minimal installation of the Xubuntu Desktop./Escrow OS: Xubuntu Minimal with AI agents run as reversible transactions./' "$ISOFILES/install-sources.yaml"
 rm -rf "$ROOT" "$LIVEDIR"
 
-say "5. Boot menu and disk label text"
+say "5. Boot menu (GRUB theme), boot splash (initrd) and disk label text"
 for f in grub.cfg loopback.cfg; do
     sed -i -e 's/Try or Install Xubuntu/Try or Install Escrow OS/' -e 's/"Xubuntu (safe graphics)"/"Escrow OS (safe graphics)"/' "$ISOFILES/$f"
 done
+# the Escrow OS GRUB theme (black, monospace, amber); the menu colours stay as a fallback
+sed -i -e 's/^set timeout=.*/set timeout=10/' -e '/^loadfont unicode/a\
+insmod all_video\
+insmod gfxterm\
+insmod png\
+set gfxmode=auto\
+terminal_output gfxterm\
+set theme=/boot/grub/themes/escrow/theme.txt\
+export theme' "$ISOFILES/grub.cfg"
+grep -q 'themes/escrow' "$ISOFILES/grub.cfg" || die "could not add the GRUB theme to grub.cfg"
+# the live system's initrd gets the Plymouth theme
+python3 "$REPO/iso/patch-initrd.py" "$WORK/initrd.orig" "$WORK/initrd" "$REPO/branding/plymouth/escrow"
+rm -f "$WORK/initrd.orig"
 printf 'Escrow OS %s (based on %s)\n' "$VERSION" "$(cat "$ISOFILES/info")" > "$ISOFILES/info"
-grep menuentry "$ISOFILES/grub.cfg"; cat "$ISOFILES/info"
+grep -E 'menuentry|theme|timeout' "$ISOFILES/grub.cfg"; cat "$ISOFILES/info"
 
 say "6. Write $ISO_OUT"
 declare -A MAP=(
@@ -229,10 +241,18 @@ declare -A MAP=(
     ["/boot/grub/grub.cfg"]="$ISOFILES/grub.cfg"
     ["/boot/grub/loopback.cfg"]="$ISOFILES/loopback.cfg"
     ["/.disk/info"]="$ISOFILES/info"
+    ["/casper/initrd"]="$WORK/initrd"
 )
+for f in "$REPO"/branding/grub/escrow/*; do
+    MAP["/boot/grub/themes/escrow/$(basename "$f")"]="$f"
+done
 for iso_path in "${!MAP[@]}"; do
     sum="$(md5sum "${MAP[$iso_path]}" | cut -d' ' -f1)"
-    sed -i "s#^[0-9a-f]\{32\}  \.$iso_path\$#$sum  .$iso_path#" "$ISOFILES/md5sum.txt"
+    if grep -q "  \.$iso_path\$" "$ISOFILES/md5sum.txt"; then
+        sed -i "s#^[0-9a-f]\{32\}  \.$iso_path\$#$sum  .$iso_path#" "$ISOFILES/md5sum.txt"
+    else
+        echo "$sum  .$iso_path" >> "$ISOFILES/md5sum.txt"   # a file new to the disc
+    fi
 done
 ARGS=()
 for iso_path in "${!MAP[@]}"; do ARGS+=(-map "${MAP[$iso_path]}" "$iso_path"); done

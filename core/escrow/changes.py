@@ -17,6 +17,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 ADDED, MODIFIED, DELETED, REPLACED = "A", "M", "D", "R"
 OPAQUE_XATTR = "user.overlay.opaque"
@@ -361,6 +362,40 @@ def _install_file(c, data=None):
     os.replace(tmp, c.path)
 
 
+PROVENANCE = ("user.escrow.session", "user.escrow.agent", "user.escrow.time")
+
+
+def agent_name(meta):
+    cmd = meta.get("cmd") or ["?"]
+    return os.path.basename(cmd[0])
+
+
+def tag_provenance(session, files):
+    """Label committed files with the session that wrote them (user.* xattrs).
+    Best effort: some filesystems (e.g. DrvFs on WSL, FAT) refuse xattrs;
+    `escrow blame` then falls back to the ledger's per-file sha256."""
+    values = (str(session.id).encode(), agent_name(session.meta).encode(),
+              str(time.time_ns()).encode())
+    tagged = 0
+    for c in files:
+        try:
+            for name, value in zip(PROVENANCE, values):
+                os.setxattr(c.path, name, value, follow_symlinks=False)
+            tagged += 1
+        except OSError:
+            pass
+    return tagged
+
+
+def read_provenance(path):
+    """{'session': int, 'agent': str, 'time_ns': int} from xattrs, or None."""
+    try:
+        vals = [os.getxattr(path, n, follow_symlinks=False).decode() for n in PROVENANCE]
+        return {"session": int(vals[0]), "agent": vals[1], "time_ns": int(vals[2])}
+    except (OSError, ValueError):
+        return None
+
+
 def apply(session, changes, force=False, markers=False):
     """Commit the given changes to the real filesystem.
     force: the agent's copy wins every conflict. markers: write conflicting
@@ -411,6 +446,7 @@ def apply(session, changes, force=False, markers=False):
                     key=lambda c: c.path.count("/"), reverse=True):
         _remove_real(c.path)
         done.append(c)
+    tag_provenance(session, [c for c in done if c.ftype == "file" and c.kind != DELETED])
     undo.finish(journal)
     _forget(session, done)
     for c in done:

@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Escrow Center
+GenericName=Agent session review
+Comment=See what AI agents changed, then commit, discard or undo
+Exec=escrow-center
+Icon=escrow-os
+Terminal=false
+Categories=System;Security;Utility;
+Keywords=escrow;agent;ai;sandbox;review;commit;discard;
+StartupNotify=true
+Actions=panic;
+
+[Desktop Action panic]
+Name=Panic: stop every running agent
+Exec=escrow-center --panic

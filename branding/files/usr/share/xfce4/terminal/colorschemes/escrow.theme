@@ -1,0 +1,12 @@
+[Scheme]
+Name=Escrow OS
+ColorForeground=#dcdcdc
+ColorBackground=#000000
+ColorCursor=#d6ad66
+ColorCursorUseDefault=FALSE
+ColorBold=#d6ad66
+ColorBoldUseDefault=FALSE
+ColorSelection=#d6ad66
+ColorSelectionBackground=#856b3f
+ColorSelectionUseDefault=FALSE
+ColorPalette=#000000;#d0614f;#8fb573;#d6ad66;#7c7c7c;#a58a6a;#a4a4a4;#dcdcdc;#525252;#e07a66;#a8cf8a;#e8b878;#a4a4a4;#c4a888;#dcdcdc;#f2f2f2

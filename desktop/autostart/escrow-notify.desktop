@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Escrow notifications
+Comment=Tell me when an agent finishes, trips a decoy or hits its time limit
+Exec=escrow-notify
+Icon=escrow-os
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

@@ -1,0 +1,94 @@
+/* Escrow OS apps: black, monospace, flat, amber accent (colours: palette.css). */
+
+.escrow, .escrow-dialog {
+    background-color: @escrow_black;
+    color: @escrow_fg;
+}
+.escrow *, .escrow-dialog * {
+    font-family: "DejaVu Sans Mono", monospace;
+}
+.escrow headerbar, .escrow-dialog headerbar {
+    background: @escrow_black;
+    border-bottom: 1px solid @escrow_faint;
+    box-shadow: none;
+}
+.escrow headerbar .title { color: @escrow_fg; font-weight: bold; }
+.escrow headerbar .subtitle { color: @escrow_amber; }
+
+/* flat buttons with square corners; amber on hover */
+.escrow button, .escrow-dialog button {
+    background: none;
+    background-image: none;
+    border: 1px solid @escrow_faint;
+    border-radius: 0;
+    box-shadow: none;
+    text-shadow: none;
+    color: @escrow_fg;
+    padding: 4px 10px;
+}
+.escrow button:hover, .escrow-dialog button:hover { border-color: @escrow_amber; color: @escrow_amber; }
+.escrow button:disabled { color: @escrow_faint; border-color: @escrow_faint; }
+.escrow button.suggested-action, .escrow-dialog button.suggested-action {
+    background: @escrow_amber; color: @escrow_black; border-color: @escrow_amber;
+}
+.escrow button.destructive-action, .escrow-dialog button.destructive-action {
+    color: @escrow_red; border-color: @escrow_red;
+}
+.escrow button.panic { color: @escrow_black; background: @escrow_red; border-color: @escrow_red; font-weight: bold; }
+
+/* lists and text */
+.escrow treeview.view, .escrow textview text, .escrow textview {
+    background-color: @escrow_black;
+    color: @escrow_fg;
+}
+.escrow treeview.view:selected, .escrow treeview.view:selected:focus {
+    background-color: @escrow_amber_dim;
+    color: @escrow_black;
+}
+.escrow treeview.view header button {
+    border: none; border-bottom: 1px solid @escrow_faint; color: @escrow_dim; padding: 2px 6px;
+}
+.escrow scrolledwindow { border: none; }
+.escrow paned > separator { background: @escrow_faint; min-width: 1px; min-height: 1px; }
+
+/* tabs as "# name" headings, the open one amber */
+.escrow notebook > header { background: @escrow_black; border-color: @escrow_faint; }
+.escrow notebook > header tab { border: none; padding: 4px 12px; }
+.escrow notebook > header tab label { color: @escrow_dim; }
+.escrow notebook > header tab:checked label { color: @escrow_amber; }
+.escrow notebook > header tab:checked { box-shadow: inset 0 -2px @escrow_amber; }
+.escrow notebook > stack { background: @escrow_black; }
+
+.escrow actionbar, .escrow actionbar > revealer > box {
+    background: @escrow_black; border-top: 1px solid @escrow_faint;
+}
+.escrow entry, .escrow spinbutton, .escrow combobox button {
+    background: @escrow_black; color: @escrow_fg; border: 1px solid @escrow_faint; border-radius: 0; box-shadow: none;
+}
+.escrow switch { border-radius: 0; background: @escrow_faint; border-color: @escrow_faint; }
+.escrow switch:checked { background: @escrow_amber; }
+.escrow switch slider { border-radius: 0; background: @escrow_fg; }
+.escrow flowbox flowboxchild:selected { background: none; box-shadow: inset 0 0 0 2px @escrow_amber; }
+
+/* text roles */
+.dim { color: @escrow_dim; }
+.amber { color: @escrow_amber; }
+.ok { color: @escrow_green; }
+.bad { color: @escrow_red; }
+.section { color: @escrow_amber; font-weight: bold; }
+.title { font-size: 150%; font-weight: bold; }
+.big { font-size: 120%; }
+.typed { color: @escrow_fg; font-size: 115%; }
+.status { color: @escrow_dim; padding: 2px 8px; }
+.escrow button.destructive-action:disabled, .escrow button.suggested-action:disabled {
+    background: none; color: @escrow_faint; border-color: @escrow_faint;
+}
+.escrow check, .escrow radio {
+    background: @escrow_black; border: 1px solid @escrow_dim; border-radius: 0; color: @escrow_amber;
+    -gtk-icon-shadow: none; box-shadow: none;
+}
+.escrow check:checked { background: @escrow_amber; color: @escrow_black; border-color: @escrow_amber; }
+.escrow dialog, .escrow .dialog-action-area, .escrow buttonbox { background: @escrow_black; }
+.escrow notebook > header tab { background: none; background-image: none; }
+.escrow button:disabled label { color: @escrow_faint; }
+.escrow button.suggested-action label, .escrow button.panic label { color: @escrow_black; }

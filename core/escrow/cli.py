@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from . import __version__, changes, explain, ledger, netlog, policy, top, undo
+from . import __version__, changes, config, explain, ledger, netlog, policy, top, undo
 from .session import (CLEAN, COMMITTED, DISCARDED, PENDING, RUNNING, UNDONE, EscrowError,
                       get_session, new_session, session_ids, state_root, warn, Session)
 
@@ -23,7 +23,6 @@ PROFILES = {
     "offline": ("none (loopback only)", "home writable (staged)",
                 "no network at all (private network namespace)"),
 }
-DEFAULT_LIMITS = {"memory": "4G", "cpu": "200%", "tasks": "512"}
 
 
 def _enter_path():
@@ -87,6 +86,26 @@ def _cgroup_dir(s):
     return cg
 
 
+def _stop_after_timeout(s, proc):
+    """Fallback for --timeout when systemd did not stop the session (or there is
+    no cgroup): kill the whole cgroup if we have one, else the launcher."""
+    cg = top.cgroup_path(s.meta["cgroup"]) if s.meta.get("cgroup") else None
+    if cg:
+        try:
+            with open(os.path.join(cg, "cgroup.kill"), "w") as f:
+                f.write("1")
+            return
+        except OSError:
+            pass
+    proc.kill()
+
+
+def _append_event(s, event, **data):
+    rec = {"time": time.strftime("%H:%M:%S"), "event": event, **data}
+    with open(os.path.join(s.dir, "events.jsonl"), "a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
 # ---------------------------------------------------------------- run
 
 def cmd_run(args):
@@ -100,11 +119,24 @@ def cmd_run(args):
         cmd = cmd[1:]
     if not cmd:
         raise EscrowError("nothing to run")
+    # command line > ~/.config/escrow/escrow.toml > /etc/escrow/escrow.toml > built-in
+    conf = config.load()["run"]
+    for key in ("profile", "memory", "cpu", "tasks", "timeout"):
+        if getattr(args, key) is None:
+            setattr(args, key, conf.get(key))
+    if args.profile not in PROFILES:
+        raise EscrowError(f"unknown profile {args.profile!r} in the settings file "
+                          f"(choose from {', '.join(sorted(PROFILES))})")
+    try:
+        timeout = config.parse_duration(args.timeout)
+    except ValueError as e:
+        raise EscrowError(str(e))
     root = state_root()
-    limits = {"memory": args.memory, "cpu": args.cpu, "tasks": str(args.tasks)}
+    limits = {"memory": str(args.memory), "cpu": str(args.cpu), "tasks": str(args.tasks)}
     s = new_session(root, cmd, args.profile, os.getcwd(), limits)
     s.meta["home"] = os.path.realpath(os.path.expanduser("~"))
     s.meta["shield"] = not args.no_shield
+    s.meta["timeout"] = timeout
 
     launch = [_enter_path(), s.dir]
     strace = shutil.which("strace")
@@ -115,11 +147,15 @@ def cmd_run(args):
     else:
         warn("strace is not installed: network connections will NOT be logged")
     if not args.no_cgroup and _have_user_systemd():
-        launch = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
-                  f"--unit={s.meta['unit']}",
-                  "-p", f"MemoryMax={args.memory}", "-p", "MemorySwapMax=0",
-                  "-p", f"CPUQuota={args.cpu}",
-                  "-p", f"TasksMax={args.tasks}", "--"] + launch
+        scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+                 f"--unit={s.meta['unit']}",
+                 "-p", f"MemoryMax={args.memory}", "-p", "MemorySwapMax=0",
+                 "-p", f"CPUQuota={args.cpu}",
+                 "-p", f"TasksMax={args.tasks}"]
+        if timeout:
+            # runaway guard: systemd stops the whole scope when the lease runs out
+            scope += ["-p", f"RuntimeMaxSec={timeout}s"]
+        launch = scope + ["--"] + launch
         s.meta["cgroup"] = f"{s.meta['unit']}.scope"
     else:
         if not args.no_cgroup:
@@ -127,17 +163,28 @@ def cmd_run(args):
         s.meta["unit"] = None
     s.save()
     ledger.append(root, "session-start", session=s.id, cmd=cmd, profile=args.profile,
-                  cwd=s.meta["cwd"], limits=limits, shield=s.meta["shield"])
+                  cwd=s.meta["cwd"], limits=limits, shield=s.meta["shield"], timeout=timeout)
 
     print(f"escrow: session {s.id} [{args.profile}] {' '.join(cmd)}", file=sys.stderr)
     print("escrow: writes are staged; nothing reaches your files until you commit", file=sys.stderr)
+    if timeout:
+        print(f"escrow: time limit {timeout}s (the session is stopped when it runs out)",
+              file=sys.stderr)
     old = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGQUIT)}
+    t0 = time.monotonic()
     try:
-        code = subprocess.run(launch).returncode
+        proc = subprocess.Popen(launch)
+        try:
+            # with a cgroup, systemd enforces the limit; this wait is the fallback
+            code = proc.wait(timeout=(timeout + 10) if timeout and s.meta.get("cgroup") else timeout)
+        except subprocess.TimeoutExpired:
+            _stop_after_timeout(s, proc)
+            code = proc.wait()
     finally:
         for sig, h in old.items():
             signal.signal(sig, h)
     code = 128 - code if code < 0 else code
+    timed_out = bool(timeout) and time.monotonic() - t0 >= timeout - 0.5
 
     pending = changes.scan(s)
     status = PENDING if pending else CLEAN
@@ -146,10 +193,13 @@ def cmd_run(args):
     else:
         s.remove_layers()
     trips = _tainted(s)
-    s.update(end_ns=time.time_ns(), exit_code=code, status=status, tainted=bool(trips))
+    panicked = any(e.get("event") == "panic" for e in _events(s))
+    s.update(end_ns=time.time_ns(), exit_code=code, status=status, tainted=bool(trips),
+             timed_out=timed_out, panicked=panicked)
     conns = netlog.parse(s.meta.get("netlog"))
     ledger.append(root, "session-end", session=s.id, exit_code=code,
                   changes=changes.summary(pending), tainted=bool(trips),
+                  timed_out=timed_out, panicked=panicked,
                   tripwire=[p for e in trips for p in e.get("paths", [])],
                   remote_destinations=netlog.remote_count(conns),
                   netlog_sha256=ledger.file_sha256(s.netlog) if conns is not None else None)
@@ -159,6 +209,11 @@ def cmd_run(args):
         print(f"escrow: session {s.id}: sandbox setup failed (see message above)", file=sys.stderr)
         return 125
     print(f"escrow: session {s.id} finished (exit {code}): {changes.summary(pending)}", file=sys.stderr)
+    if timed_out:
+        print(f"escrow: session {s.id} hit its {timeout}s time limit and was stopped; "
+              "what it wrote so far is kept for review", file=sys.stderr)
+    if panicked:
+        print(f"escrow: session {s.id} was stopped by `escrow panic`", file=sys.stderr)
     if trips:
         print(f"escrow: session {s.id} is TAINTED: the agent opened decoy secrets. "
               "Discard is recommended.", file=sys.stderr)
@@ -173,9 +228,45 @@ def cmd_run(args):
 
 # ---------------------------------------------------------------- inspect
 
+def _info(s, n_changes=None):
+    """One session as a plain dict (the --json schema)."""
+    m, st = s.meta, s.status
+    if n_changes is None:
+        n_changes = len(changes.scan(s)) if st in (RUNNING, PENDING) else 0
+    return {"id": s.id, "status": st, "running": st == RUNNING, "profile": m["profile"],
+            "cmd": m["cmd"], "agent": changes.agent_name(m), "cwd": m["cwd"],
+            "start_ns": m["start_ns"], "end_ns": m.get("end_ns"),
+            "exit_code": m.get("exit_code"), "changes": n_changes,
+            "tainted": bool(m.get("tainted")) or bool(_tainted(s)),
+            "timed_out": bool(m.get("timed_out")), "panicked": bool(m.get("panicked")),
+            "timeout": m.get("timeout"), "limits": m.get("limits"), "cgroup": m.get("cgroup"),
+            "undoable": bool(undo.pending(s)) if st in (COMMITTED, PENDING) else False}
+
+
+def _print_json(data):
+    json.dump(data, sys.stdout, indent=1, ensure_ascii=False)
+    print()
+
+
 def cmd_ls(args):
     root = state_root(quiet=True)
     ids = session_ids(root)
+    if args.json:
+        _print_json([_info(Session(root, sid)) for sid in ids])
+        return 0
+    if args.summary:  # one line, no layer scan: for fastfetch, motd, panels
+        sessions = [Session(root, sid) for sid in ids]
+        sts = [(s.status, s.meta.get("tainted")) for s in sessions]
+        pend = sum(1 for st, _ in sts if st == PENDING)
+        run = sum(1 for st, _ in sts if st == RUNNING)
+        bad = sum(1 for st, t in sts if t and st in (PENDING, RUNNING))
+        parts = [f"{pend} waiting for review" if pend else "nothing waiting for review"]
+        if run:
+            parts.append(f"{run} running")
+        if bad:
+            parts.append(f"{bad} TAINTED")
+        print(", ".join(parts))
+        return 0
     if args.quiet:
         for sid in ids:
             print(sid)
@@ -224,8 +315,27 @@ def cmd_diff(args):
     return 0
 
 
+def _log_json(s):
+    pending, warnings = _assessed(s, [])
+    conns = netlog.parse(s.meta.get("netlog"))
+    out = _info(s, len(pending))
+    out["changes_list"] = [{"kind": c.kind, "path": c.path, "type": c.ftype,
+                            "note": c.note, "risk": c.risk} for c in pending]
+    out["warnings"] = warnings
+    out["events"] = _events(s)
+    out["network"] = None if conns is None else [
+        {"time": c.time, "family": c.family, "addr": c.addr, "port": c.port,
+         "result": c.result, "local": c.local} for c in conns]
+    out["remote_destinations"] = netlog.remote_count(conns)
+    out["conflicts"] = changes.conflicts(pending, s.meta["start_ns"]) if pending else []
+    return out
+
+
 def cmd_log(args):
     s = _session(args)
+    if args.json:
+        _print_json(_log_json(s))
+        return 0
     m = s.meta
     print(f"session   {s.id}  ({s.status}){'  TAINTED' if m.get('tainted') else ''}")
     print(f"command   {' '.join(m['cmd'])}")
@@ -238,6 +348,10 @@ def cmd_log(args):
     cg = m.get("cgroup") or "none (no cgroup limits applied)"
     print(f"cgroup    {cg}  memory={lim['memory']} cpu={lim['cpu']} tasks={lim['tasks']}")
     print(f"shield    {'on (decoy secrets + tripwire)' if m.get('shield', True) else 'off'}")
+    if m.get("timeout"):
+        print(f"timeout   {m['timeout']}s{'  (HIT: stopped by the time limit)' if m.get('timed_out') else ''}")
+    if m.get("panicked"):
+        print("panic     stopped by `escrow panic`")
     print(f"layers    {s.dir}")
     ev = _events(s)
     if ev:
@@ -504,6 +618,96 @@ def cmd_control(args):
     return 0
 
 
+def cmd_panic(args):
+    """Stop every running session at once: freeze (so nothing can react), then kill.
+    Staged changes are kept for review; nothing is committed or discarded."""
+    root = state_root(quiet=True)
+    stopped, skipped = [], []
+    for sid in session_ids(root):
+        s = Session(root, sid)
+        if not s.is_running():
+            continue
+        cg = top.cgroup_path(s.meta["cgroup"]) if s.meta.get("cgroup") else None
+        if not cg:
+            skipped.append(sid)
+            continue
+        for target in ("cgroup.freeze", "cgroup.kill"):
+            try:
+                with open(os.path.join(cg, target), "w") as f:
+                    f.write("1")
+            except OSError as e:
+                warn(f"session {sid}: {target}: {e.strerror}")
+        try:
+            _append_event(s, "panic", detail="stopped by escrow panic")
+        except OSError:
+            pass
+        stopped.append(sid)
+    ledger.append(root, "panic", sessions=stopped, not_stopped=skipped)
+    if not stopped and not skipped:
+        print("escrow: panic: no running sessions")
+    for sid in stopped:
+        print(f"escrow: panic: session {sid} frozen and killed (its staged changes are kept)")
+    for sid in skipped:
+        warn(f"session {sid} has no cgroup (started without systemd), so panic cannot stop it")
+    return 1 if skipped else 0
+
+
+def _blame_ledger(root, path):
+    """Newest commit record that wrote `path`, plus whether a later undo reverted it."""
+    hit, undone = None, False
+    for r in ledger.records(root):
+        if r.get("event") == "undo" and hit and r.get("session") == hit[0].get("session"):
+            undone = True
+        elif r.get("event") == "commit":
+            for c in r.get("changes") or []:
+                if c.get("path") == path:
+                    hit, undone = (r, c), False
+    return hit, undone
+
+
+def cmd_blame(args):
+    """Which agent session wrote this file?"""
+    root = state_root(quiet=True)
+    path = os.path.abspath(args.path)
+    if not os.path.lexists(path):
+        raise EscrowError(f"{args.path}: no such file")
+    prov = changes.read_provenance(path)
+    (hit, undone) = _blame_ledger(root, path)
+    if hit is None and path != os.path.realpath(path):
+        (hit, undone) = _blame_ledger(root, os.path.realpath(path))
+    sha = ledger.file_sha256(path)
+    if not hit and not prov:
+        print(f"{path}: not written by an agent session (none recorded in the ledger)")
+        return 1
+    rec, ch = hit if hit else (None, None)
+    sid = rec.get("session") if rec else prov["session"]
+    agent, cmd = (prov or {}).get("agent"), None
+    if sid in session_ids(root):
+        m = Session(root, sid).meta
+        agent, cmd = agent or changes.agent_name(m), " ".join(m["cmd"])
+    print(path)
+    print(f"  written by  session {sid} ({agent or '?'})"
+          f"{' at ' + rec['time'] if rec else ''}")
+    if cmd:
+        print(f"  command     {cmd}")
+    if ch is not None:
+        if undone:
+            state = "that commit was UNDONE since"
+        elif ch.get("sha256") and ch["sha256"] == sha:
+            state = "unchanged since that commit (sha256 matches the ledger)"
+        else:
+            state = "edited again after that commit (sha256 differs from the ledger)"
+        print(f"  content     {state}")
+    src = []
+    if prov:
+        ok = "" if (rec is None or prov["session"] == sid) else " (DISAGREES with the ledger)"
+        src.append(f"xattrs user.escrow.*{ok}")
+    if rec:
+        src.append(f"ledger record #{rec['seq']}")
+    print(f"  source      {' + '.join(src)}")
+    return 0
+
+
 def cmd_top(args):
     return top.run(state_root(quiet=True), args.interval, args.once)
 
@@ -542,13 +746,16 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
     r = sub.add_parser("run", help="run a command (an agent) inside a new session")
-    r.add_argument("--profile", choices=sorted(PROFILES), default="coding",
+    # defaults (None) come from the settings files: see config.py
+    r.add_argument("--profile", choices=sorted(PROFILES), default=None,
                    help="coding: network logged; strict: also hide the rest of $HOME; "
-                        "offline: no network")
-    r.add_argument("--memory", default=DEFAULT_LIMITS["memory"], help="cgroup MemoryMax (default 4G)")
-    r.add_argument("--cpu", default=DEFAULT_LIMITS["cpu"], help="cgroup CPUQuota (default 200%%)")
-    r.add_argument("--tasks", type=int, default=int(DEFAULT_LIMITS["tasks"]),
-                   help="cgroup TasksMax (default 512)")
+                        "offline: no network (default: coding)")
+    r.add_argument("--memory", default=None, help="cgroup MemoryMax (default 4G)")
+    r.add_argument("--cpu", default=None, help="cgroup CPUQuota (default 200%%)")
+    r.add_argument("--tasks", type=int, default=None, help="cgroup TasksMax (default 512)")
+    r.add_argument("--timeout", default=None, metavar="DURATION",
+                   help="stop the session after this long, e.g. 90s, 10m, 1h "
+                        "(systemd RuntimeMaxSec; its changes are kept for review)")
     r.add_argument("--no-cgroup", action="store_true", help="do not apply cgroup limits")
     r.add_argument("--no-shield", action="store_true",
                    help="let the agent see your real ~/.ssh, ~/.aws, ... (no decoys)")
@@ -557,6 +764,8 @@ def build_parser():
 
     ls = sub.add_parser("ls", help="list sessions")
     ls.add_argument("-q", "--quiet", action="store_true", help="only print session ids")
+    ls.add_argument("--json", action="store_true", help="machine-readable output")
+    ls.add_argument("--summary", action="store_true", help="one line: how many wait for review")
     ls.set_defaults(func=cmd_ls)
 
     d = sub.add_parser("diff", help="show staged changes (risky ones are flagged)")
@@ -568,6 +777,8 @@ def build_parser():
     l = sub.add_parser("log", help="show session details, events and network activity")
     l.add_argument("id", nargs="?", type=int)
     l.add_argument("--all", action="store_true", help="include unix-socket connections")
+    l.add_argument("--json", action="store_true",
+                   help="machine-readable: details, changes with risk flags, events, network")
     l.set_defaults(func=cmd_log)
 
     v = sub.add_parser("review", help="review a session and decide: commit or discard")
@@ -611,6 +822,13 @@ def build_parser():
         a = sub.add_parser(action, help=text)
         a.add_argument("id", nargs="?", type=int)
         a.set_defaults(func=cmd_control, action=action)
+
+    sub.add_parser("panic", help="freeze and kill EVERY running session now "
+                                 "(staged changes are kept)").set_defaults(func=cmd_panic)
+
+    b = sub.add_parser("blame", help="which agent session wrote this file? (xattrs + ledger)")
+    b.add_argument("path")
+    b.set_defaults(func=cmd_blame)
 
     g = sub.add_parser("ledger", help="show the hash-chained audit ledger")
     g.add_argument("--session", type=int, help="only records of this session")

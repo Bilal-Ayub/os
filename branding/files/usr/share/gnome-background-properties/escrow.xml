@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
+<wallpapers>
+  <wallpaper deleted="false">
+    <name>Escrow OS: Terrain</name>
+    <filename>/usr/share/backgrounds/escrow/escrow-wallpaper.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Escrow OS: Layers</name>
+    <filename>/usr/share/backgrounds/escrow/escrow-layers.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Escrow OS: Starfield</name>
+    <filename>/usr/share/backgrounds/escrow/escrow-starfield.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Escrow OS: Signal</name>
+    <filename>/usr/share/backgrounds/escrow/escrow-signal.jpg</filename>
+    <options>zoom</options>
+  </wallpaper>
+</wallpapers>

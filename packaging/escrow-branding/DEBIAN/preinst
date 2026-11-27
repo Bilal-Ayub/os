@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+# 0.5.0 renamed the Xfce autostart entry (escrow-xfce-wallpaper -> escrow-xfce-look).
+dpkg-maintscript-helper rm_conffile /etc/xdg/autostart/escrow-xfce-wallpaper.desktop 0.5.0~ escrow-branding -- "$@"
+exit 0

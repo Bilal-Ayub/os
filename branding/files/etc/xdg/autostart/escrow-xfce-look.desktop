@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Escrow OS look
+Comment=Set the Escrow OS wallpaper, dark theme, panel, fonts and terminal colours once per user
+Exec=/usr/lib/escrow/escrow-xfce-look
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

@@ -56,6 +56,10 @@ class EscrowTest(unittest.TestCase):
                                       dir=f"/run/user/{os.getuid()}")
         os.environ["ESCROW_STATE_DIR"] = self.state
         os.environ.pop("ESCROW_SESSION", None)
+        # isolate from the real ~/.config/escrow and /etc/escrow settings
+        self.xdg = tempfile.mkdtemp(prefix="escrow-test-xdg-", dir=f"/run/user/{os.getuid()}")
+        os.environ["XDG_CONFIG_HOME"] = self.xdg
+        os.environ["ESCROW_SYSTEM_CONFIG"] = os.path.join(self.xdg, "none.toml")
         self.home = tempfile.mkdtemp(prefix="escrow-test-", dir=os.path.expanduser("~"))
         os.makedirs(f"{self.home}/proj/src")
         os.makedirs(f"{self.home}/photos/2026")
@@ -72,6 +76,7 @@ class EscrowTest(unittest.TestCase):
         subprocess.run(["chmod", "-R", "u+rwx", self.state, self.home], capture_output=True)
         shutil.rmtree(self.state, ignore_errors=True)
         shutil.rmtree(self.home, ignore_errors=True)
+        shutil.rmtree(self.xdg, ignore_errors=True)
 
     # ------------------------------------------------------------ staging
 
@@ -562,6 +567,111 @@ class EscrowTest(unittest.TestCase):
         finally:
             escrow("kill", check=False)
             proc.wait(timeout=20)
+
+    # ------------------------------------------------------------ 0.5: desktop-facing CLI
+
+    def _wait_running(self, n=1):
+        for _ in range(150):
+            if sum(1 for s in json.loads(escrow("ls", "--json").stdout) if s["running"]) >= n:
+                return
+            time.sleep(0.1)
+        self.fail("sessions did not start")
+
+    def test_ls_and_log_json(self):
+        h = self.home
+        os.makedirs(f"{h}/proj/.git/hooks")
+        sh(f"echo new > {h}/proj/a.txt; echo hook > {h}/proj/.git/hooks/pre-push", check_code=0)
+        rows = json.loads(escrow("ls", "--json").stdout)
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r["id"], r["status"], r["changes"], r["agent"]), (1, "pending", 2, "sh"))
+        self.assertFalse(r["tainted"] or r["running"] or r["timed_out"])
+        d = json.loads(escrow("log", "1", "--json").stdout)
+        paths = {c["path"]: c for c in d["changes_list"]}
+        self.assertEqual(paths[f"{h}/proj/a.txt"]["kind"], "A")
+        self.assertIsNone(paths[f"{h}/proj/a.txt"]["risk"])
+        self.assertIn("git hook", paths[f"{h}/proj/.git/hooks/pre-push"]["risk"])
+        self.assertIn("events", d)
+        self.assertIn("network", d)
+
+    def test_panic_stops_every_running_session(self):
+        procs = [subprocess.Popen(ESCROW + ["run", "--", "sh", "-c",
+                                            f"echo {i} > {self.home}/p{i}.txt; sleep 60"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  start_new_session=True) for i in (1, 2)]
+        try:
+            self._wait_running(2)
+            time.sleep(0.5)
+            out = escrow("panic").stdout
+            self.assertIn("session 1 frozen and killed", out)
+            self.assertIn("session 2 frozen and killed", out)
+            for p in procs:
+                self.assertEqual(p.wait(timeout=20), 137)
+        finally:
+            for p in procs:
+                p.kill()
+        rows = json.loads(escrow("ls", "--json").stdout)
+        self.assertTrue(all(r["panicked"] and r["status"] == "pending" for r in rows))
+        self.assertIn('"sessions": [1, 2]', escrow("ledger", "--full").stdout)
+        self.assertIn("ledger OK", escrow("verify").stdout)
+
+    def test_timeout_stops_session_and_keeps_changes(self):
+        t0 = time.monotonic()
+        p = sh(f"echo partial > {self.home}/proj/out.txt; sleep 30; echo DONE", "--timeout", "2s")
+        self.assertLess(time.monotonic() - t0, 20)
+        self.assertNotIn("DONE", p.stdout)
+        self.assertIn("time limit", p.stderr)
+        r = json.loads(escrow("ls", "--json").stdout)[0]
+        self.assertTrue(r["timed_out"])
+        self.assertEqual(r["status"], "pending")
+        self.assertIn(f"{self.home}/proj/out.txt", escrow("diff", "--stat").stdout)
+
+    def test_blame_from_xattrs_and_ledger(self):
+        path = f"{self.home}/proj/src/calc.py"
+        sh(f"sed -i 's/a + b/a * b/' {path}", check_code=0)
+        self.assertEqual(escrow("blame", path, check=False).returncode, 1)  # staged, not committed
+        escrow("commit", "--yes")
+        out = escrow("blame", path).stdout
+        self.assertIn("session 1 (sh)", out)
+        self.assertIn("unchanged since that commit", out)
+        try:
+            self.assertEqual(os.getxattr(path, "user.escrow.session"), b"1")
+            self.assertIn("xattrs", out)
+            for n in ("user.escrow.session", "user.escrow.agent", "user.escrow.time"):
+                os.removexattr(path, n)
+        except OSError:
+            pass  # filesystem without user xattrs: the ledger alone must do
+        out = escrow("blame", path).stdout  # ledger fallback
+        self.assertIn("session 1", out)
+        self.assertIn("ledger record", out)
+        with open(path, "a") as f:
+            f.write("# human edit\n")
+        self.assertIn("edited again", escrow("blame", path).stdout)
+        p = escrow("blame", f"{self.home}/notes.txt", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("not written by an agent", p.stdout)
+
+    def test_user_settings_set_run_defaults(self):
+        os.makedirs(os.path.join(self.xdg, "escrow"))
+        with open(os.path.join(self.xdg, "escrow", "escrow.toml"), "w") as f:
+            f.write('[run]\nprofile = "offline"\nmemory = "300M"\ntasks = 77\n')
+        sh_cmd = ESCROW + ["run", "--", "sh", "-c", f"echo x > {self.home}/x"]
+        subprocess.run(sh_cmd, capture_output=True, start_new_session=True)
+        r = json.loads(escrow("ls", "--json").stdout)[0]
+        self.assertEqual(r["profile"], "offline")
+        self.assertEqual(r["limits"], {"memory": "300M", "cpu": "200%", "tasks": "77"})
+        subprocess.run(ESCROW + ["run", "--memory", "500M", "--", "true"], capture_output=True,
+                       start_new_session=True)  # the command line wins
+        self.assertEqual(json.loads(escrow("ls", "--json").stdout)[1]["limits"]["memory"], "500M")
+
+    def test_prompt_is_marked_inside_a_session(self):
+        path_sh = os.path.join(REPO, "core", "etc", "escrow", "path.sh")
+        script = f'. "{path_sh}"; eval "$PROMPT_COMMAND"; printf %s "$PS1"'
+        for sid, want in (("5", True), ("", False)):
+            env = dict(os.environ, PS1="$ ", ESCROW_SESSION=sid)
+            out = subprocess.run(["bash", "--norc", "--noprofile", "-i", "-c", script], env=env,
+                                 capture_output=True, text=True).stdout
+            self.assertEqual("[escrow #5 staged]" in out, want, out)
 
     # ------------------------------------------------------------ network log
 

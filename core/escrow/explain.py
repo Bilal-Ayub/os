@@ -15,6 +15,7 @@ repeat.
 
 Configuration (first match wins):
   ESCROW_LLM_URL / ESCROW_LLM_MODEL  environment variables
+  ~/.config/escrow/escrow.toml       [llm] url = "...", model = "..."  (config.py)
   /etc/escrow/escrow.toml            [llm] url = "...", model = "..."
   defaults                           http://127.0.0.1:8080/v1 (llama-server),
                                      then http://127.0.0.1:11434/v1 (Ollama)
@@ -22,11 +23,9 @@ Configuration (first match wins):
 
 import json
 import os
-import tomllib
 import urllib.error
 import urllib.request
 
-CONFIG = "/etc/escrow/escrow.toml"
 DEFAULT_URLS = ["http://127.0.0.1:8080/v1", "http://127.0.0.1:11434/v1"]
 MAX_DIFF_CHARS = 12000
 
@@ -57,15 +56,10 @@ class ExplainError(Exception):
 
 
 def config():
-    url = os.environ.get("ESCROW_LLM_URL")
-    model = os.environ.get("ESCROW_LLM_MODEL")
-    try:
-        with open(CONFIG, "rb") as f:
-            llm = tomllib.load(f).get("llm", {})
-        url = url or llm.get("url")
-        model = model or llm.get("model")
-    except (OSError, tomllib.TOMLDecodeError):
-        pass
+    from . import config as settings
+    llm = settings.load().get("llm", {})
+    url = os.environ.get("ESCROW_LLM_URL") or llm.get("url")
+    model = os.environ.get("ESCROW_LLM_MODEL") or llm.get("model")
     return ([url] if url else DEFAULT_URLS), model
 
 

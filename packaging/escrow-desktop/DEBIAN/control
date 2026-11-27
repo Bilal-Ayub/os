@@ -1,0 +1,20 @@
+Package: escrow-desktop
+Version: @VERSION@
+Architecture: all
+Maintainer: Escrow OS Team <team@escrow-os.invalid>
+Depends: escrow (= @VERSION@), python3-gi, gir1.2-gtk-3.0, libnotify-bin
+Recommends: escrow-branding (= @VERSION@), x11-xserver-utils
+Section: admin
+Priority: optional
+Description: Escrow OS desktop: review agent sessions without a terminal
+ Escrow Center is a GTK window over the escrow command: the sessions list,
+ each session's diff with policy-gate flags, its network log (irreversible)
+ and tripwire events, an advisory AI summary, and commit / commit ticked /
+ discard / undo / freeze / thaw / kill buttons, a PANIC button, the ledger
+ with its hash-chain check, and Settings (wallpaper, theme, terminal colours,
+ default profile, limits, time limit, notifications).
+ .
+ escrow-notify shows a desktop notification when an agent finishes with
+ changes to review, trips a decoy secret, hits its time limit or is stopped
+ by a panic. The Welcome app explains the OS at first login and runs the
+ rogue-agent demo. On Xfce, Super+Escape runs `escrow panic`.

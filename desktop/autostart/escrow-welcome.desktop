@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Escrow OS
+Comment=Shown at login until you untick "show at login"
+Exec=sh -c 'sleep 6; exec escrow-welcome --first'
+Icon=escrow-os
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

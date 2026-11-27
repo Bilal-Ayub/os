@@ -3,13 +3,18 @@ Version: @VERSION@
 Architecture: all
 Maintainer: Escrow OS Team <team@escrow-os.invalid>
 Depends: escrow (= @VERSION@), escrow-shims (= @VERSION@)
+Recommends: plymouth, fastfetch, fonts-dejavu-core
 Section: misc
 Priority: optional
-Description: Escrow OS identity: name, login banner, wallpaper, dark theme, logo
- Turns an Ubuntu install into Escrow OS: os-release (NAME, PRETTY_NAME,
- VARIANT_ID=escrow; ID stays "ubuntu" so apt and PPAs keep working),
- lsb-release description, /etc/issue, a message of the day showing escrow
- sessions, the GRUB menu name, a default wallpaper and dark theme (GNOME and
- Xfce) and a logo.
- The original files are kept with dpkg-divert and restored on removal.
+Description: Escrow OS identity: ASCII-art boot chain, login, desktop and terminal
+ Turns an Ubuntu install into Escrow OS, in one look from power-on to the
+ desktop: black screens drawn in monospace glyphs with an amber accent.
+  - GRUB menu theme, shown for 5 seconds (Ubuntu hides the menu by default)
+  - Plymouth boot splash: the ASCII logo resolves out of glyph noise
+  - login screen (LightDM GTK greeter): wallpaper, dark theme, monospace font
+  - four ASCII wallpapers, dark GTK theme, black panel, logo menu icon
+  - xfce4-terminal colour scheme, fastfetch logo, console banner (/etc/issue)
+  - os-release (NAME, PRETTY_NAME, VARIANT_ID=escrow; ID stays "ubuntu" so
+    apt and PPAs keep working), lsb-release, message of the day
+ The original identity files are kept with dpkg-divert and restored on removal.
  Escrow OS is based on Ubuntu and is not affiliated with Canonical.

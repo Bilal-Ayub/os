@@ -32,10 +32,25 @@ _escrow_path() {
     unset _escrow_d _escrow_rest
 }
 
+# Inside a session, mark the prompt so a sandboxed shell is never mistaken for
+# a real one:  [escrow #7 staged] user@host:~$   (amber, like the OS accent).
+_escrow_ps1() {
+    case "${PS1:-}" in
+        *"[escrow #"*) ;;
+        *) PS1="\[\033[1;38;5;214m\][escrow #${ESCROW_SESSION} staged]\[\033[0m\] ${PS1:-\$ }" ;;
+    esac
+}
+
 _escrow_path
 if [ -n "${BASH_VERSION:-}" ] && [ -n "${PS1:-}" ]; then
     case ";${PROMPT_COMMAND:-};" in
         *";_escrow_path;"*) ;;
         *) PROMPT_COMMAND="_escrow_path${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
     esac
+    if [ -n "${ESCROW_SESSION:-}" ]; then
+        case ";${PROMPT_COMMAND:-};" in
+            *";_escrow_ps1;"*) ;;
+            *) PROMPT_COMMAND="_escrow_ps1;${PROMPT_COMMAND}" ;;
+        esac
+    fi
 fi

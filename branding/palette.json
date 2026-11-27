@@ -1,0 +1,18 @@
+{
+  "source": "sampled from branding/art/escrow-wallpaper.jpg by make-art.py",
+  "black": "#000000",
+  "grey": [
+    "#323232",
+    "#525252",
+    "#7c7c7c",
+    "#a4a4a4",
+    "#dcdcdc"
+  ],
+  "fg": "#dcdcdc",
+  "dim": "#525252",
+  "faint": "#262626",
+  "amber": "#d6ad66",
+  "amber_dim": "#856b3f",
+  "red": "#d0614f",
+  "green": "#8fb573"
+}

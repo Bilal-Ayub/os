@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Escrow OS
+Comment=What this OS does, the rogue-agent demo, and how to make it yours
+Exec=escrow-welcome
+Icon=escrow-os
+Terminal=false
+Categories=System;Utility;

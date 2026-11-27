@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Escrow OS desktop setup
+Comment=Once per user: Escrow Center on the panel, Super+Escape = escrow panic
+Exec=/usr/lib/escrow/desktop/escrow-desktop-setup
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

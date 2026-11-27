@@ -1,4 +1,18 @@
 # Escrow OS system configuration.
+# Each user can override any of this in ~/.config/escrow/escrow.toml
+# (Escrow Center > Settings writes that file). Command-line options win over both.
+
+[run]
+# Defaults for `escrow run` (and so for every agent started through a shim).
+# profile = "coding"      # coding | strict | offline
+# memory = "4G"           # cgroup MemoryMax
+# cpu = "200%"            # cgroup CPUQuota
+# tasks = 512             # cgroup TasksMax
+# timeout = ""            # e.g. "30m": stop sessions that run longer (RuntimeMaxSec)
+
+[desktop]
+# notify = true           # desktop notifications from escrow-notify
+# explain = "auto"        # "off" hides the AI summary tab in Escrow Center
 
 [llm]
 # Local model used by `escrow explain` and `escrow review --explain`.

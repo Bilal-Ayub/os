@@ -5,6 +5,7 @@
 # the codename and version right on whichever Ubuntu release this lands on.
 set -e
 PKG=escrow-branding
+dpkg-maintscript-helper rm_conffile /etc/xdg/autostart/escrow-xfce-wallpaper.desktop 0.5.0~ escrow-branding -- "$@"
 ESCROW_VERSION="@VERSION@"
 HOME_URL="@HOME_URL@"
 
@@ -48,8 +49,12 @@ if [ "$1" = "configure" ]; then
 
     sed "s|^DISTRIB_DESCRIPTION=.*|DISTRIB_DESCRIPTION=\"Escrow OS $SHORT (based on $U_PRETTY)\"|" \
         /etc/lsb-release.ubuntu > /etc/lsb-release
-    printf 'Escrow OS %s (based on %s) \\n \\l\nAI agents here run as reversible transactions: escrow ls | review | commit | discard\n\n' \
-        "$SHORT" "$U_PRETTY" > /etc/issue
+    {   # console login: the ASCII banner, then the usual line (no backslashes in the art)
+        printf '\n'
+        sed 's/^/  /' /usr/share/escrow/escrow-banner.txt 2>/dev/null || true
+        printf '\n  Escrow OS %s (based on %s) \\n \\l\n' "$SHORT" "$U_PRETTY"
+        printf '  AI agents here run as reversible transactions: escrow ls | review | commit | discard\n\n'
+    } > /etc/issue
     printf 'Escrow OS %s (based on %s)\n' "$SHORT" "$U_PRETTY" > /etc/issue.net
     chmod 0644 /etc/lsb-release /etc/issue /etc/issue.net
 
@@ -58,6 +63,21 @@ if [ "$1" = "configure" ]; then
     fi
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
         gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null || true
+    fi
+    # Boot splash: the Escrow OS Plymouth theme becomes the default.
+    PLY=/usr/share/plymouth/themes/escrow/escrow.plymouth
+    if [ -d /usr/share/plymouth/themes ] && command -v update-alternatives >/dev/null 2>&1; then
+        update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$PLY" 150
+        update-alternatives --set default.plymouth "$PLY" >/dev/null
+        if [ -x /usr/sbin/update-initramfs ] && ls /boot/initrd.img-* >/dev/null 2>&1; then
+            update-initramfs -u || echo "escrow-branding: run update-initramfs -u to show the new boot splash" >&2
+        fi
+    fi
+    # GRUB theme: GRUB reads it from /boot (which may be its own partition).
+    if [ -d /boot/grub ]; then
+        rm -rf /boot/grub/themes/escrow
+        mkdir -p /boot/grub/themes
+        cp -r /usr/share/grub/themes/escrow /boot/grub/themes/escrow
     fi
     if [ -x /usr/sbin/update-grub ] && [ -e /boot/grub/grub.cfg ]; then
         update-grub 2>/dev/null || echo "escrow-branding: run update-grub to rename the boot menu" >&2

@@ -1,0 +1,138 @@
+# Escrow OS boot splash (Plymouth "script" module).
+#
+# Black screen; the ASCII logo resolves out of glyph noise (8 pre-rendered
+# frames), an ASCII progress bar [#####.....] fills in amber below it, and a
+# block cursor blinks after it. Every glyph is a PNG made by
+# branding/make-art.py, so nothing here needs a font inside the initrd.
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+sw = Window.GetWidth();
+sh = Window.GetHeight();
+sx = Window.GetX();
+sy = Window.GetY();
+
+# Fit the logo on small screens (it is ~860 px wide).
+scale = 1;
+probe = Image("logo-7.png");
+if (probe.GetWidth() > sw * 0.85)
+    scale = (sw * 0.85) / probe.GetWidth();
+
+fun load(name) {
+    local.img = Image(name);
+    if (global.scale < 1)
+        local.img = local.img.Scale(Math.Int(local.img.GetWidth() * global.scale),
+                                    Math.Int(local.img.GetHeight() * global.scale));
+    return local.img;
+}
+
+for (i = 0; i < 8; i++)
+    frame[i] = load("logo-" + i + ".png");
+
+lw = frame[7].GetWidth();
+lh = frame[7].GetHeight();
+lx = sx + Math.Int((sw - lw) / 2);
+ly = sy + Math.Int(sh * 0.40 - lh / 2);
+logo = Sprite(frame[0]);
+logo.SetPosition(lx, ly, 10);
+
+# ---------------------------------------------------------------- progress bar
+img_open = load("open.png");
+img_close = load("close.png");
+img_fill = load("fill.png");
+img_empty = load("empty.png");
+img_cursor = load("cursor.png");
+cw = img_fill.GetWidth();
+ch = img_fill.GetHeight();
+
+N = 32;
+bw = (N + 3) * cw;
+bx = sx + Math.Int((sw - bw) / 2);
+by = ly + lh + 2 * ch;
+
+bar_open = Sprite(img_open);
+bar_open.SetPosition(bx, by, 10);
+for (i = 0; i < N; i++) {
+    bar[i] = Sprite(img_empty);
+    bar[i].SetPosition(bx + (i + 1) * cw, by, 10);
+}
+bar_close = Sprite(img_close);
+bar_close.SetPosition(bx + (N + 1) * cw, by, 10);
+cursor = Sprite(img_cursor);
+cursor.SetPosition(bx + (N + 2) * cw, by, 10);
+
+if (Plymouth.GetMode() != "boot") {
+    # shutdown / reboot: logo only
+    bar_open.SetOpacity(0);
+    bar_close.SetOpacity(0);
+    for (i = 0; i < N; i++)
+        bar[i].SetOpacity(0);
+}
+
+# ---------------------------------------------------------------- passphrase (LUKS)
+img_prompt = load("prompt.png");
+img_bullet = load("bullet.png");
+pw_prompt = Sprite(img_prompt);
+px = sx + Math.Int((sw - img_prompt.GetWidth() - 33 * cw) / 2);
+py = by + 3 * ch;
+pw_prompt.SetPosition(px, py, 20);
+pw_prompt.SetOpacity(0);
+for (i = 0; i < 32; i++) {
+    pw_bullet[i] = Sprite(img_bullet);
+    pw_bullet[i].SetPosition(px + img_prompt.GetWidth() + (i + 1) * cw, py, 20);
+    pw_bullet[i].SetOpacity(0);
+}
+
+fun display_password(prompt, bullets) {
+    pw_prompt.SetOpacity(1);
+    for (i = 0; i < 32; i++) {
+        if (i < bullets)
+            pw_bullet[i].SetOpacity(1);
+        else
+            pw_bullet[i].SetOpacity(0);
+    }
+}
+
+fun display_normal() {
+    pw_prompt.SetOpacity(0);
+    for (i = 0; i < 32; i++)
+        pw_bullet[i].SetOpacity(0);
+}
+
+Plymouth.SetDisplayPasswordFunction(display_password);
+Plymouth.SetDisplayNormalFunction(display_normal);
+
+# ---------------------------------------------------------------- animation
+t = 0;
+progress = 0;
+shown = -1;
+
+fun boot_progress(duration, value) {
+    global.progress = value;
+}
+
+fun refresh() {
+    global.t = global.t + 1;
+    local.f = Math.Int(global.t / 5);
+    if (local.f > 7)
+        local.f = 7;
+    logo.SetImage(frame[local.f]);
+    local.n = Math.Int(global.progress * N);
+    if (local.n != global.shown) {
+        for (i = 0; i < N; i++) {
+            if (i < local.n)
+                bar[i].SetImage(img_fill);
+            else
+                bar[i].SetImage(img_empty);
+        }
+        global.shown = local.n;
+    }
+    if (Math.Int(global.t / 25) % 2 == 0)
+        cursor.SetOpacity(1);
+    else
+        cursor.SetOpacity(0);
+}
+
+Plymouth.SetBootProgressFunction(boot_progress);
+Plymouth.SetRefreshFunction(refresh);

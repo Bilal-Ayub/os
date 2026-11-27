@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Escrow OS
+Description=Escrow OS boot splash: the ASCII logo resolves out of glyph noise, with an ASCII progress bar
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/escrow
+ScriptFile=/usr/share/plymouth/themes/escrow/escrow.script

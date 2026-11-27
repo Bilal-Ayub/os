@@ -10,3 +10,4 @@ picture-uri='file:///usr/share/backgrounds/escrow/escrow-wallpaper.jpg'
 [org.gnome.desktop.interface]
 color-scheme='prefer-dark'
 gtk-theme='Yaru-dark'
+monospace-font-name='DejaVu Sans Mono 11'

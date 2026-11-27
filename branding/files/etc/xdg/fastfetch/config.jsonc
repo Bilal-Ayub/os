@@ -1,0 +1,30 @@
+// Escrow OS system info (fastfetch). Users can override it in ~/.config/fastfetch/.
+// Logo: the ASCII emblem ($1 grey, $2 amber overlap = staged changes, $3 dim).
+{
+  "logo": {
+    "type": "file",
+    "source": "/usr/share/escrow/escrow-emblem.fastfetch.txt",
+    "color": { "1": "38;5;252", "2": "38;5;179", "3": "38;5;240" },
+    "padding": { "top": 1, "left": 2, "right": 4 }
+  },
+  "display": {
+    "separator": "  ",
+    "color": { "keys": "38;5;179", "title": "38;5;252", "separator": "38;5;240" }
+  },
+  "modules": [
+    "title",
+    { "type": "separator", "string": "-" },
+    { "type": "command", "key": "os", "text": ". /etc/os-release; echo \"$PRETTY_NAME\"" },
+    { "type": "kernel", "key": "kernel" },
+    { "type": "uptime", "key": "uptime" },
+    { "type": "packages", "key": "packages" },
+    { "type": "de", "key": "desktop" },
+    { "type": "terminal", "key": "terminal" },
+    { "type": "cpu", "key": "cpu" },
+    { "type": "memory", "key": "memory" },
+    { "type": "disk", "key": "disk", "folders": "/" },
+    { "type": "command", "key": "escrow", "text": "escrow ls --summary 2>/dev/null || echo 'not installed'" },
+    { "type": "command", "key": "ledger", "text": "escrow verify 2>/dev/null | cut -d. -f1 || true" },
+    "break"
+  ]
+}

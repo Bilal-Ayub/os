@@ -1,0 +1,59 @@
+#!/bin/sh
+# Escrow OS desktop setup for Xfce, once per user (from /etc/xdg/autostart):
+#   1. an Escrow Center launcher on the panel, right after the applications menu
+#   2. Super+Escape runs `escrow-center --panic` (freeze + kill every running agent)
+# Delete ~/.config/escrow/desktop-setup-v1 to run it again.
+DIR="${XDG_CONFIG_HOME:-$HOME/.config}/escrow"
+MARK="$DIR/desktop-setup-v1"
+[ -e "$MARK" ] && exit 0
+command -v xfconf-query >/dev/null 2>&1 || exit 0
+sleep 5   # after the panel (and escrow-xfce-look, which restarts it)
+P=xfce4-panel
+
+# ---- 1. panel launcher
+if ! grep -qs escrow-center "$HOME"/.config/xfce4/panel/launcher-*/*.desktop; then
+    menu_id=$(xfconf-query -c $P -l -v 2>/dev/null |
+              awk '$2=="whiskermenu"||$2=="applicationsmenu" {sub(".*/plugin-","",$1); print $1; exit}')
+    panel=
+    for p in $(xfconf-query -c $P -l 2>/dev/null | sed -n 's|^/panels/\(panel-[0-9]*\)/plugin-ids$|\1|p'); do
+        if [ -n "$menu_id" ] && xfconf-query -c $P -p "/panels/$p/plugin-ids" | grep -qx "$menu_id"; then
+            panel=$p; break
+        fi
+        [ -z "$panel" ] && panel=$p
+    done
+    if [ -n "$panel" ]; then
+        ids=$(xfconf-query -c $P -p "/panels/$panel/plugin-ids" | grep -E '^[0-9]+$')
+        last=$(xfconf-query -c $P -l | sed -n 's|^/plugins/plugin-\([0-9]*\)$|\1|p' | sort -n | tail -1)
+        new=$(( ${last:-0} + 1 ))
+        mkdir -p "$HOME/.config/xfce4/panel/launcher-$new"
+        cp /usr/share/applications/escrow-center.desktop "$HOME/.config/xfce4/panel/launcher-$new/"
+        xfconf-query -c $P -p "/plugins/plugin-$new" -n -t string -s launcher
+        xfconf-query -c $P -p "/plugins/plugin-$new/items" -n -a -t string -s escrow-center.desktop
+        set --
+        placed=
+        for id in $ids; do
+            set -- "$@" -t int -s "$id"
+            if [ "$id" = "$menu_id" ]; then set -- "$@" -t int -s "$new"; placed=1; fi
+        done
+        [ -n "$placed" ] || set -- -t int -s "$new" "$@"
+        xfconf-query -c $P -p "/panels/$panel/plugin-ids" -a "$@"
+    fi
+fi
+
+# ---- 2. Super+Escape = panic. Xfce only reads /commands/custom once it overrides
+# the defaults, so copy the defaults there first if this user never edited shortcuts.
+K=xfce4-keyboard-shortcuts
+if [ "$(xfconf-query -c $K -p /commands/custom/override 2>/dev/null)" != "true" ]; then
+    xfconf-query -c $K -l 2>/dev/null | grep '^/commands/default/' | while IFS= read -r prop; do
+        val=$(xfconf-query -c $K -p "$prop")
+        xfconf-query -c $K -p "/commands/custom/${prop#/commands/default/}" -n -t string -s "$val" 2>/dev/null
+    done
+    xfconf-query -c $K -p /commands/custom/override -n -t bool -s true 2>/dev/null ||
+        xfconf-query -c $K -p /commands/custom/override -s true
+fi
+xfconf-query -c $K -p "/commands/custom/<Super>Escape" -s "escrow-center --panic" 2>/dev/null ||
+    xfconf-query -c $K -p "/commands/custom/<Super>Escape" -n -t string -s "escrow-center --panic"
+
+mkdir -p "$DIR" && touch "$MARK"
+xfce4-panel -r >/dev/null 2>&1 &
+exit 0

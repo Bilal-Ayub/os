@@ -189,6 +189,17 @@ out=$("${E[@]}" top --once 2>&1); has "$out" PSI && has "$out" "/100"; res "escr
 "${E[@]}" thaw >/dev/null 2>&1; ! has "$("${E[@]}" top --once 2>&1)" FROZEN; res "escrow thaw resumes it" $?
 "${E[@]}" kill >/dev/null 2>&1; wait $BG; rc=$?
 [ $rc = 137 ]; res "escrow kill ends it (exit $rc)" $?
+for i in 1 2; do setsid "${E[@]}" run -- sh -c "echo $i > $W/p$i.txt; sleep 60" </dev/null >/dev/null 2>&1 & done
+for _ in $(seq 50); do [ "$("${E[@]}" ls | grep -c running)" = 2 ] && break; sleep 0.2; done; sleep 0.5
+out=$(esc panic); sleep 1
+[ "$(grep -c 'frozen and killed' <<<"$out")" = 2 ] && ! has "$("${E[@]}" ls)" running
+res "escrow panic stops every running session at once" $? "$out"
+has "$(esc diff --stat)" "$W/p"; res "their staged changes are kept for review" $?
+esc discard --yes >/dev/null
+t0=$(date +%s); out=$(run --timeout 2s -- sh -c "echo t > $W/t2.txt; sleep 30; echo DONE" 2>&1)
+[ $(( $(date +%s) - t0 )) -lt 15 ] && has "$out" "hit its 2s time limit" && ! grep -qx DONE <<<"$out"
+res "--timeout stops a runaway agent (systemd RuntimeMaxSec)" $? "$out"
+esc discard --yes >/dev/null
 
 # ---------------------------------------------------------------- audit
 section "Audit: network log and ledger"
@@ -213,6 +224,27 @@ open(p,'w').write('\n'.join(ls)+'\n')" "$L"
 out=$(esc verify); rc=$?
 [ $rc = 1 ] && has "$out" BROKEN; res "editing one ledger line is detected" $? "$out"
 mv "$L.bak" "$L"
+seed; run -- sed -i 's/a + b/a - b/' "$W/proj/calc.py" >/dev/null 2>&1; esc commit --yes >/dev/null
+out=$(esc blame "$W/proj/calc.py"); has "$out" "written by  session" && has "$out" "unchanged since"
+res "escrow blame names the session that wrote a file" $? "$out"
+
+# ---------------------------------------------------------------- look and desktop
+section "Escrow OS look and desktop"
+out=$(esc ls --summary); [ -n "$out" ]; res "escrow ls --summary (fastfetch, motd): $out" $?
+if ! dpkg -s escrow-branding >/dev/null 2>&1; then
+    skip "boot splash, GRUB theme, wallpapers, desktop apps" "escrow-branding is not installed"
+else
+[ -f /usr/share/plymouth/themes/escrow/escrow.plymouth ]; res "Plymouth boot splash installed" $?
+if [ -d /usr/share/plymouth/themes ] && command -v update-alternatives >/dev/null; then
+    update-alternatives --query default.plymouth 2>/dev/null | grep -q '^Value: .*escrow'
+    res "Plymouth default theme is escrow" $?
+fi
+[ -f /usr/share/grub/themes/escrow/theme.txt ]; res "GRUB theme installed" $?
+[ -d /boot/grub ] && { [ -f /boot/grub/themes/escrow/theme.txt ]; res "GRUB theme copied to /boot" $?; }
+[ "$(ls /usr/share/backgrounds/escrow/*.jpg 2>/dev/null | wc -l)" -ge 4 ]; res "four ASCII wallpapers" $?
+command -v escrow-center >/dev/null && command -v escrow-notify >/dev/null && command -v escrow-welcome >/dev/null
+res "escrow-desktop apps installed (center, notify, welcome)" $?
+fi
 
 # ---------------------------------------------------------------- AI
 section "Built-in AI (escrow explain)"
