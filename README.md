@@ -108,6 +108,8 @@ Checked by booting it in QEMU (UEFI, Secure Boot with Microsoft keys, 4 GB RAM):
 | 0.5.0: desktop | wallpaper, black panel, logo menu button + Escrow Center launcher, Welcome app opens |
 | 0.5.0: tripwire | the terminal shows the trip; desktop notification with "review in escrow center" |
 | 0.5.0: Super+Escape | both running sessions frozen and killed; notification; Escrow Center shows them as `[panic]` |
+| 0.6.1: `demo/demo-all.sh` via `iso/test-iso.sh` | 115 PASS / 0 FAIL / 0 SKIP in about 3 minutes (system and boot, feature checker, rogue-agent demo, agent workflows, local model, desktop) |
+| 0.6.3: Hyper-V Generation 2 VM (Secure Boot, Microsoft UEFI CA) | boots to the live desktop; Escrow Center's buttons fit on the VM's screen (they were cut off in 0.6.2) |
 
 Screenshots: [`docs/screenshots/`](docs/screenshots/) (`iso-splash`, `iso-welcome`,
 `iso-fastfetch`, `iso-tripwire-notify`, `iso-panic` and `iso-escrow-center` are from 0.5.0). The ISO (4.1 GB) is not in git;
@@ -278,23 +280,26 @@ ABI 7).
 
 ## Measurements
 
-`python3 bench/bench.py` (about 10 minutes; uses its own state dir) measures
-start-up cost, workload overhead, commit cost, 13 attack behaviours, tripwire
-latency and the local model, and writes `bench/results.json`.
-`python bench/plot.py` draws the figures. Results on an i5-1035G1 laptop under WSL2:
+`python3 bench/bench.py` (about 15 minutes; uses its own state dir) measures
+start-up cost, workload overhead, commit cost, 15 attack behaviours, tripwire
+latency, the local model and the 0.6 workflow commands, and writes `bench/results.json`.
+`python bench/plot.py` draws the figures. Results on an i5-1035G1 laptop under WSL2
+(escrow 0.6.0 installed; the sandbox and commit code is unchanged in 0.6.3):
 
 | Measure | Result |
 |---|---|
-| Attack behaviours contained | 13 of 13 (deletes, `.bashrc` persistence, ptrace, mount, sudo, writes outside staged dirs, raising own cgroup limit, fork bomb, memory hog, SSH key theft, process enumeration, offline exfiltration, network audit) |
-| Session start-up (`escrow run -- true`) | 244 ms median (coding profile) |
-| Overhead once running | none measurable for CPU and reads; ~84 µs per new file written |
-| `escrow commit` of 1000 files | 0.24 s |
-| Tripwire: decoy opened → agent frozen | 0.2 ms median, 1.35 ms max |
-| `escrow explain` (Qwen2.5-1.5B, CPU) | 8–24 s; rated the rogue session HIGH risk every time, yet suggested committing it, which is why it is advisory only |
+| Attack behaviours contained | 15 of 15 (deletes, `.bashrc` persistence, planted `AGENTS.md`, token in the environment, ptrace, mount, sudo, writes outside staged dirs, raising own cgroup limit, fork bomb, memory hog, SSH key theft, process enumeration, offline exfiltration, network audit) |
+| Session start-up (`escrow run -- true`) | 272 ms median (coding profile) |
+| Overhead once running | none measurable for CPU and reads; ~70 µs per new file written |
+| `escrow commit` of 1000 files | 0.32 s |
+| Tripwire: decoy opened → agent frozen | 0.21 ms median, 0.24 ms max |
+| `escrow explain` (Qwen2.5-1.5B, CPU) | 8–21 s; rated the rogue session HIGH risk every time, yet suggested committing (all or part of) it every time, which is why it is advisory only |
+| `escrow check` / `escrow race -n 3` | 0.26 s / 0.84 s (start to committed winner) |
+| `escrow ask --dry` (Qwen2.5-1.5B) | 1.4–2.3 s per simple request (`echo hello > hello.txt`, `mkdir notes`) |
 
 ## Documents
 
-- [`docs/report/Escrow_OS_Report.pdf`](docs/report/Escrow_OS_Report.pdf): the project report (IEEE format), built by `docs/report/build_report.py` from `bench/results.json`
+- [`docs/report/Escrow_OS_Report.pdf`](docs/report/Escrow_OS_Report.pdf): the project report (IEEE format, 6 pages, covers 0.6), built by `docs/report/build_report.py` from `bench/results.json`
 
 ## Limits (honest list)
 
@@ -340,8 +345,8 @@ latency and the local model, and writes `bench/results.json`.
 - `escrow undo` restores files only, and only from this session's journal:
   sessions committed before 0.4.0 have none. The backups use disk space in
   the state dir until the session dir is deleted.
-- The ISO (`escrow-os-0.3.2`) was built before 0.4.0, so it lacks `escrow
-  undo` and the PATH fix; rebuild it with `sudo bash iso/remaster.sh`.
+- The ISO is not in git (4.1 GB). The last one built is `escrow-os-0.6.3`;
+  rebuild it for any later version with `sudo bash iso/remaster.sh`.
 - WSL2 has no AppArmor, so the AppArmor profile was tested on the ISO
   instead (see above), not on an installed system.
 - Ubuntu's live session turns the user-namespace restriction off

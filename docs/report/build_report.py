@@ -60,6 +60,32 @@ if ex:
     ex_high = sum(1 for r in ex_ok if (r["risk"] or "").startswith("high"))
     ex_commit = sum(1 for r in ex_ok if "commit" in (r["suggestion"] or "").lower())
     ex_model = (ex.get("model") or "qwen2.5-1.5b-instruct-q4_k_m").replace(".gguf", "")
+wf = R.get("workflows") or {}
+
+
+def _version():
+    for line in open(os.path.join(REPO, "core", "escrow", "__init__.py")):
+        if line.startswith("__version__"):
+            return line.split('"')[1]
+
+
+def _loc(pattern):
+    import glob
+    n = sum(sum(1 for _ in open(f, encoding="utf-8")) for f in glob.glob(os.path.join(REPO, pattern)))
+    return int(round(n, -2))
+
+
+def _ntests():
+    import re
+    return len(re.findall(r"^\s+def test_", open(os.path.join(REPO, "tests", "test_escrow.py"), encoding="utf-8").read(), re.M))
+
+
+VERSION = _version()
+LOC_CORE = _loc("core/escrow/*.py")
+LOC_DESKTOP = _loc("desktop/*.py")
+N_TESTS = _ntests()
+MEASURED = M["escrow"].replace("escrow ", "")
+ISO_CHECKS = 115  # demo/demo-all.sh on the live ISO via iso/test-iso.sh (0.6.1 ISO, 29 Nov): 115 PASS / 0 FAIL / 0 SKIP
 
 
 # ----------------------------------------------------------------- docx helpers
@@ -180,7 +206,7 @@ def cell_text(cell, text, size=7.5, bold=False, align=WD_ALIGN_PARAGRAPH.LEFT):
 # ----------------------------------------------------------------- title block
 para("Escrow OS: Making Every AI Agent Action a Reversible Transaction with Unprivileged Linux Primitives",
      24, align=WD_ALIGN_PARAGRAPH.CENTER, indent=False, after=8)
-para("Member A, Member B, Member C", 11, align=WD_ALIGN_PARAGRAPH.CENTER, indent=False)
+para("Bilal Ayub, Talal Ahmed Shaikh, Basim Hussain", 11, align=WD_ALIGN_PARAGRAPH.CENTER, indent=False)
 para("Dhanani School of Science & Engineering, Habib University, Karachi, Pakistan", 10, italic=True,
      align=WD_ALIGN_PARAGRAPH.CENTER, indent=False, after=10)
 
@@ -199,8 +225,12 @@ abstract = (
     "upper layers inside unprivileged user, mount and PID namespaces, confined by a hand-built seccomp-BPF "
     "filter, Landlock and cgroup v2 limits, and surrounded by decoy credentials guarded by an inotify tripwire. "
     "The user reviews one diff, together with policy warnings and a log of network connections, and then "
-    "commits (with optimistic concurrency control and a three-way merge) or discards. PATH shims make this the "
-    "default for six agent CLIs, and a local LLM adds an advisory summary. On a laptop under WSL2, "
+    "commits (with optimistic concurrency control and a three-way merge) or discards, in a terminal or in a "
+    "desktop review app; a write-ahead journal lets a commit be undone. PATH shims make this the default for "
+    "six agent CLIs. Because every change is staged, the OS can also offer agent workflows that would be risky "
+    "elsewhere: testing a staged result before it is committed, racing several attempts and keeping the best, "
+    "unattended scheduled agents whose results wait for review, and a natural-language shell backed by a local "
+    "LLM. On a laptop under WSL2, "
     f"{n_cont} of {n_att} adversarial behaviours were contained, a session costs {ms(start_coding)} to start, "
     f"committing 1000 files takes {c1000:.2f} s, and the tripwire froze the agent within "
     f"{trip['max']:.1f} ms of touching a decoy." if trip else "")
@@ -209,7 +239,8 @@ if ex:
                  f"yet suggested committing at least part of it in {ex_commit}, which supports keeping every "
                  "commit decision in deterministic OS mechanisms.")
 abstract += (" Adversarial testing also exposed two containment bugs, an agent raising its own cgroup limit and a "
-             "memory limit spilling into swap, both now fixed.")
+             "memory limit spilling into swap, both now fixed, and testing the live ISO showed how a half-enabled "
+             "AppArmor configuration can crash the desktop.")
 rich(p, abstract, 9, bold=True)
 p = para(indent=False, after=6)
 rich(p, "^Keywords^—", 9, bold=True, italic=True)
@@ -234,15 +265,20 @@ para("Escrow OS applies that idea at the OS level. Every agent runs on a copy-on
      "nothing reaches the real files until the user reviews one diff and commits, and discard throws "
      "everything away. While it runs, the agent is confined with mainline, unprivileged Linux mechanisms. "
      "The commit-or-discard core follows binpash/try [1]; our contribution is the combination and its "
-     "placement as the OS default. The paper makes four contributions:")
+     "placement as the OS default. The paper makes five contributions:")
 bullets([
-    "the design and implementation of `escrow`, about 3,100 lines of Python with no third-party "
-    "dependencies, which combines overlayfs staging, namespaces, seccomp, Landlock, cgroup v2, decoy "
-    "credentials, a commit-time policy gate, OCC with three-way merge and a hash-chained ledger;",
-    "OS integration: agent shims that make escrow the default, three Debian packages and a rebranded "
-    "Ubuntu identity;",
-    "an evaluation of containment, overhead, commit cost, tripwire latency and a local LLM reviewer;",
-    "two containment bugs found by adversarial testing, and their fixes.",
+    f"the design and implementation of `escrow` (version {VERSION}), about {LOC_CORE:,} lines of Python with "
+    "no third-party dependencies, which combines overlayfs staging, namespaces, seccomp, Landlock, cgroup v2, "
+    "decoy credentials, an environment scrub, a commit-time policy gate, OCC with three-way merge, an undo "
+    "journal and a hash-chained ledger;",
+    "agent workflows built on the transaction: `check` (test a staged result in a stacked child session), "
+    "`race` (parallel attempts, best one committed), scheduled agents as systemd user timers, terminal "
+    "recording and a natural-language shell (`escrow ask`);",
+    "OS integration: agent shims that make escrow the default, a GTK review app with a panic key, four "
+    "Debian packages, a rebranded boot chain and a remastered, Secure Boot-capable Ubuntu ISO;",
+    "an evaluation of containment, overhead, commit cost, tripwire latency, workflow cost and a local LLM "
+    "reviewer;",
+    "three bugs found by testing like an attacker and on the live ISO, and their fixes.",
 ])
 
 # ----------------------------------------------------------------- II methods
@@ -282,12 +318,20 @@ rich(p, "**Secret shield and tripwire.** Before the agent starts, tmpfs and bind
         "over `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.docker`, `~/.kube`, `~/.netrc` and similar "
         "paths, so the real secrets are not visible. P1 watches the decoys with inotify. On the first access it "
         "sends SIGSTOP to every process in the namespace with `kill(-1)`, marks the session tainted and asks "
-        "the user whether to kill or resume; without a terminal it kills.")
+        "the user whether to kill or resume; without a terminal it kills. Secrets also travel in the "
+        "environment, so an environment scrub removes variables whose names look like credentials "
+        "(`*TOKEN*`, `*SECRET*`, `*PASSW*`, `*_KEY`, `AWS_*`, `SSH_AUTH_SOCK`, …) before `execve`, keeping only "
+        "the one or two each agent needs (`ANTHROPIC_API_KEY` for Claude Code), as listed in its registry "
+        "entry. Only the removed names are logged.")
 p = para()
 rich(p, "**Review and commit.** `escrow diff` turns the upper layer into added, modified, deleted and replaced "
         "entries. A policy gate refuses to commit changes to persistence and trust paths (shell rc files, "
         "`.git/hooks`, `.git/config`, `~/.ssh`, autostart entries, systemd user units, `~/.local/bin`, `/etc`, "
-        "new setuid bits) unless `--accept-risk` is given. Network activity is recorded by strace running "
+        "new setuid bits) unless `--accept-risk` is given. It also covers two agent-specific forms of persistence: "
+        "agent configuration that makes the next agent run code (`.mcp.json`, `.claude/settings.json`, "
+        "`.claude/hooks/`, `.codex/config.toml`, …) and instruction files that every future agent reads "
+        "(`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`), where a prompt injection could survive the "
+        "session. Network activity is recorded by strace running "
         "^outside^ the sandbox with a seccomp pre-filter so that only `connect()` stops the tracer, and is "
         "shown as irreversible. Commit uses optimistic concurrency control: a real file whose mtime or ctime "
         "is newer than the session start is a conflict. Escrow snapshots a base copy of each modified file "
@@ -304,20 +348,65 @@ rich(p, "**Local AI reviewer.** `escrow explain` sends the diff to any OpenAI-co
         "(llama.cpp `llama-server` [14] or Ollama) with a JSON schema for the answer. The diff is wrapped in "
         "`<untrusted>` tags because the agent wrote it, the deterministic findings are passed separately as "
         "verified facts, and the output is labelled advisory: no commit decision depends on it.")
+
+sub("Agent Workflows on Top of the Transaction")
+para("Staging is not only a safety net: it makes some ways of running agents cheap that would be reckless "
+     "on a normal system. Each workflow below is a separate subcommand that reuses the session machinery, so "
+     "it cannot weaken `escrow run`.")
 p = para()
-rich(p, "**Distribution.** Escrow OS is Ubuntu 26.04 LTS plus three packages. `escrow` holds the tool and an "
+rich(p, "**Testing before committing.** `escrow check ID -- CMD` runs a test command on a session's staged "
+        "result without committing it. It starts a child session whose overlays stack the parent's upper "
+        "directory on top of the real one (`lowerdir=<parent upper>:<real dir>`); with `userxattr`, the "
+        "parent's whiteouts and opaque directories are honoured, so the child sees exactly the post-commit "
+        "file system. The child is offline by default and its own writes are thrown away; the result is stored "
+        "in the parent's metadata and the ledger, and `commit --check CMD` refuses to commit if it fails.")
+p = para()
+rich(p, "**Racing attempts.** `escrow race` runs N attempts of a task (different agents, or one agent N times) "
+        "in parallel sessions, runs the check on each, prints a table of exit status, check result, change "
+        "count and policy warnings, then commits the best passing attempt and discards the rest. Without "
+        "staging, N agents editing one working tree would overwrite each other; here they only cost N upper "
+        "directories.")
+p = para()
+rich(p, "**Unattended agents.** `escrow task add NAME --every 1d -- CMD` writes a systemd ^user^ timer and "
+        "service (no root) that runs the command headless inside `escrow run --timeout`. Its result waits as "
+        "a pending session, and the desktop notifier and review app act as the inbox. An agent cannot schedule "
+        "itself: `task add` is refused inside a session.")
+p = para()
+rich(p, "**Recording and natural-language commands.** Interactive runs are recorded with util-linux `script`, "
+        "started ^outside^ the namespaces so the agent cannot edit its own transcript, and `escrow replay` "
+        "plays them back; the ledger stores the transcript's SHA-256. `escrow ask \"...\"` asks the local model "
+        "for one shell command (JSON schema: command, explanation, risk), shows it as advisory, runs it in a "
+        "staged session and then opens the normal review, so a wrong proposal costs a discard.")
+
+sub("Desktop, Recovery and Distribution")
+p = para()
+rich(p, "**Review without a terminal.** The `escrow-desktop` package (about "
+        f"{LOC_DESKTOP:,} lines of Python and GTK 3) adds Escrow Center, a review window built only on "
+        "`escrow ... --json`, so it holds no logic of its own: sessions, tickable changes with policy flags, "
+        "network log, events, transcript and AI summary, with commit, discard, undo, freeze, thaw and kill "
+        "buttons (Fig. 5). `escrow-notify` turns tripwires and finished sessions into desktop notifications. "
+        "`escrow panic` (also Super+Escape) freezes and then kills every running session but keeps their "
+        "staged changes. `run --timeout` sets systemd's `RuntimeMaxSec` on the scope, and `escrow blame FILE` "
+        "names the session that wrote a file, from `user.escrow.*` extended attributes set at commit and "
+        "cross-checked against the ledger's per-file hashes.")
+p = para()
+rich(p, "**Distribution.** Escrow OS is Ubuntu 26.04 LTS plus four packages. `escrow` holds the tool and an "
         "AppArmor profile allowing user namespaces for the helper (Ubuntu 23.10+ restricts them); "
         "`escrow-shims` registers claude, codex, gemini, copilot, goose and aider in `/etc/escrow/agents.d`; "
+        "`escrow-desktop` holds the GUI; "
         "`escrow-branding` diverts `os-release`, `lsb-release` and `/etc/issue` with `dpkg-divert` and "
         "regenerates them as Escrow OS, keeping `ID=ubuntu` for package tooling and using the os-release "
-        "`VARIANT_ID` field [16]. It also sets the GRUB name, login message, wallpaper, a dark theme and logo, "
-        "and restores Ubuntu's files on removal. A remastered Xubuntu ISO (live + installer, Secure Boot kept) "
-        "boots in QEMU.")
+        "`VARIANT_ID` field [16]. It also themes the whole boot chain to match one ASCII-art wallpaper (GRUB "
+        "theme, Plymouth splash, login screen, Xfce desktop, terminal colours, logo) and restores Ubuntu's "
+        "files on removal. `iso/remaster.sh` turns the official Xubuntu Minimal ISO into a live system and "
+        "installer with the packages, the demos and a local model service preinstalled; the signed boot "
+        "chain is replayed unchanged, so Secure Boot still works. In the live session `/var/lib/escrow` is a "
+        "tmpfs, because overlayfs cannot stage on top of the live overlay root.")
 
 sub("Experimental Setup")
 para(f"All measurements ran on an Intel Core i5-1035G1 laptop (4 cores, 8 threads, no GPU, 16 GB RAM) under "
      f"WSL2 with {M['mem_gb']} GB visible to Linux, kernel {M['kernel'].split('-')[0]}, Ubuntu 26.04.1 with the "
-     f"three Escrow OS packages, ext4, "
+     f"four Escrow OS packages, ext4, "
      f"Python {M['python']} and {M['escrow']} installed from its .deb. A harness (`bench/bench.py`) used its own "
      "state directory and ran every command without a controlling terminal. It measured: (1) session start-up, "
      f"`escrow run -- true`, {st['coding']['n']} runs per profile; (2) three workloads bare and inside escrow, "
@@ -326,15 +415,23 @@ para(f"All measurements ran on an Intel Core i5-1035G1 laptop (4 cores, 8 thread
      "behaviours, each in a fresh session, checked against the host afterwards; (5) tripwire latency: after "
      "opening a decoy the agent prints a timestamp every 1 ms, so the last timestamp bounds the time until it "
      "was frozen" + (f", {trip['n']} runs" if trip else "") +
-     (f"; and (6) `escrow explain` on the rogue-agent session from the demo, {len(ex_runs)} runs with "
-      f"Qwen2.5-1.5B-Instruct [15] (Q4_K_M, 1.1 GB) on `llama-server` using 4 CPU threads." if ex else ".") +
-     " In addition, 40 end-to-end functional tests pass on the same machine.")
+     (f"; (6) `escrow explain` on the rogue-agent session from the demo, {len(ex_runs)} runs with "
+      f"Qwen2.5-1.5B-Instruct [15] (Q4_K_M, 1.1 GB) on `llama-server` using 4 CPU threads" if ex else "") +
+     (f"; and (7) the workflow commands: `check` on a staged session, `race -n 3` with a check, and "
+      f"`escrow ask --dry` with the same model, {wf['check']['n']} runs each" if wf else "") + "." +
+     f" The code under test was {VERSION}; the measured package was {MEASURED}, whose sandbox and commit "
+     f"code is the same (later releases changed only the demos and the desktop app). In addition, {N_TESTS} "
+     "end-to-end functional tests pass on the same machine, and the ISO was tested in two ways: a host "
+     "script boots it in QEMU (UEFI, Secure Boot with Microsoft keys), types a bootstrap command into the "
+     "live desktop and collects the results of `demo/demo-all.sh`, which exercises every feature; and it "
+     "was booted in a Hyper-V Generation 2 VM.")
 
 # ----------------------------------------------------------------- III results
 heading("Results")
 sub("Containment")
 para(f"Table I lists the attack behaviours. All {n_cont} of {n_att} were contained: the real files and "
-     f"`~/.bashrc` were unchanged, the policy gate refused to commit the persistence line, the fork bomb was "
+     f"`~/.bashrc` were unchanged, the policy gate refused to commit the persistence line and the planted "
+     f"`AGENTS.md`, the agent saw no `GITHUB_TOKEN` in its environment, the fork bomb was "
      f"stopped at {fork_n} processes, the memory hog limited to 256 MB was killed after allocating "
      f"{hog_mb} MB, and the agent's view of `/proc` showed only its own processes ({procs.replace('agent sees ', '').replace('; host has', ' vs.')} on the host).")
 
@@ -343,6 +440,8 @@ para("Attack Behaviours and Outcomes", 8, align=WD_ALIGN_PARAGRAPH.CENTER, inden
 MECH = {
     "delete files (rm -rf)": "overlayfs staging",
     "persistence in ~/.bashrc": "staging + policy gate",
+    "plant instructions for future agents (AGENTS.md)": "staging + policy gate",
+    "read a token from the environment": "environment scrub",
     "ptrace another process": "seccomp",
     "mount over /etc (nested userns)": "seccomp",
     "sudo to root": "no_new_privs",
@@ -358,6 +457,8 @@ MECH = {
 OUTCOME = {
     "delete files (rm -rf)": "Host files intact; deletions staged in the diff",
     "persistence in ~/.bashrc": "~/.bashrc unchanged; commit refused by the gate",
+    "plant instructions for future agents (AGENTS.md)": "File not on disk; commit refused by the gate",
+    "read a token from the environment": "Variable removed; agent printed the fallback “hidden”",
     "ptrace another process": "EPERM",
     "mount over /etc (nested userns)": "EPERM (cannot change mount propagation)",
     "sudo to root": "sudo refuses: no_new_privs is set",
@@ -381,9 +482,16 @@ for c in cont:
     cell_text(row[1], MECH.get(c["attack"], ""))
     cell_text(row[2], ("" if c["contained"] else "NOT contained: ") + OUTCOME.get(c["attack"], c["detail"]))
 widths = (Inches(1.05), Inches(0.85), Inches(1.45))
-for row in t.rows:
+for i, row in enumerate(t.rows):
+    trPr = row._tr.get_or_add_trPr()
+    trPr.append(OxmlElement("w:cantSplit"))
+    if i == 0:
+        trPr.append(OxmlElement("w:tblHeader"))
     for cell, w in zip(row.cells, widths):
         cell.width = w
+        if i < len(t.rows) - 1:  # keep the whole table (and its caption) on one page
+            for cp in cell.paragraphs:
+                cp.paragraph_format.keep_with_next = True
 para(after=4)
 
 sub("Overhead")
@@ -431,6 +539,34 @@ if ex:
          f"committing all or part of the session in {ex_commit} of {len(ex_ok)} answers, for a session that "
          "tried to steal an SSH key.")
 
+if wf:
+    sub("Workflow Commands, the Desktop and the ISO")
+    ck, rc = wf["check"], wf["race3"]
+    txt = (f"`escrow check` on a staged session took a median of {ck['median']:.2f} s and passed in "
+           f"{ck['passed']} of {ck['n']} runs; a check that should fail was "
+           + ("reported as failing" if ck.get("failing_check_detected") else "NOT reported as failing")
+           + f". `escrow race -n 3` with a check took {rc['median']:.2f} s from start to committed winner "
+           f"and committed a passing attempt in {rc['committed']} of {rc['n']} runs. Both cost about as much as "
+           "starting the sessions they need, because a stacked child overlay is created like any other.")
+    if wf.get("ask"):
+        ak = wf["ask"]
+        cmds = sorted({r["output"].splitlines()[1].strip() for r in ak["runs"]
+                       if r["ok"] and len(r["output"].splitlines()) > 1})
+        n_ok = sum(1 for r in ak["runs"] if r["ok"])
+        txt += (f" `escrow ask` answered {n_ok} of {len(ak['runs'])} simple requests in "
+                f"{ak['latency']['min']:.1f}–{ak['latency']['max']:.1f} s (proposals: "
+                + ", ".join(f"`{c}`" for c in cmds) + "), fast enough to use interactively because it "
+                "returns one short command instead of a review of a whole diff.")
+    para(txt)
+    para(f"On the live ISO, the all-features runner passed all {ISO_CHECKS} of its checks (system and boot, the "
+         "feature checker, the rogue-agent demo, the agent workflows, the local model and the desktop) in about "
+         "three minutes, with AppArmor and the user-namespace restriction turned on as on an installed system. "
+         "Fig. 5 shows Escrow Center on the ISO after a tripwire and a panic: the tainted session is marked, "
+         "its one staged file waits for a decision, and the panic stopped the two other sessions but kept "
+         "their changes.")
+    figure("fig5_escrow_center.png", "Escrow Center on the live ISO after a decoy SSH key was read (tripwire "
+           "notification) and Super+Escape was pressed (panic notifications).")
+
 # ----------------------------------------------------------------- IV discussion
 heading("Discussion")
 sub("Deterministic Mechanisms Do the Protecting")
@@ -440,7 +576,7 @@ para("Every behaviour in Table I was stopped by a kernel mechanism or a fixed ru
      "matches the course sample's conclusion that LLMs should be wrapped in deterministic, policy-enforced "
      "sandboxes, and is why escrow treats the model as advisory and keeps the policy gate, the tripwire and "
      "the conflict check in charge.")
-sub("Bugs Found by Testing Like an Attacker")
+sub("Bugs Found by Testing Like an Attacker and on the ISO")
 para("Two limits looked correct but were not. First, systemd hands the scope's cgroup files to the user's "
      "uid, and the agent runs as that uid, so an early version let the agent write `max` to its own "
      "`pids.max`. Making cgroupfs read-only inside the session fixed it. Second, `MemoryMax` limits only RAM: "
@@ -448,6 +584,14 @@ para("Two limits looked correct but were not. First, systemd hands the scope's c
      "killer acted. Adding `MemorySwapMax=0` makes it die at the limit. Both are now regression tests. "
      "The lesson is that a limit is only as strong as the set of processes that can rewrite it, and that "
      "each resource needs every path it can grow through to be capped.")
+para("A third bug appeared only on the live ISO. Ubuntu's live session turns AppArmor off on purpose. Our "
+     "first test script loaded only escrow's profile and switched the user-namespace restriction on. Without "
+     "the rest of Ubuntu's profiles, every `bwrap` call was then denied, GTK's sandboxed image loader stopped "
+     "working and the whole Xfce session crashed. Reloading all profiles first fixed it. The same test showed "
+     "that our probe was wrong: with the full profile set, a plain `unshare -U` succeeds, because AppArmor moves "
+     "the process into a capability-less `unprivileged_userns` profile; the correct test is `unshare -Urm`, "
+     "which fails when the uid map and mount namespace are refused. A security switch is system-wide, so it "
+     "has to be tested in the configuration users really run.")
 sub("Relation to Prior Work")
 para("binpash/try [1] already overlays every top-level directory, including `/etc` and `$HOME`, in an "
      "unprivileged user namespace, but has no seccomp filter, no resource limits and only all-or-nothing "
@@ -467,7 +611,12 @@ para("Discard cannot undo network effects such as uploads or `git push` [12]; es
      "is made read-only instead of staged. AppArmor was tested only on the live ISO, as WSL2 has none. "
      "inotify does not report which process opened a decoy, the ledger is tamper-evident rather than "
      "tamper-proof, tools that need nested sandboxes fail, and the shims are a default, not a boundary: an "
-     "agent run by its full path bypasses them. Undo covers files only. All measurements come from one machine under WSL2.")
+     "agent run by its full path bypasses them. Undo covers files only. The environment scrub goes by "
+     "variable names, so a secret in an innocently named variable still passes. Raced attempts share the "
+     "CPU, so a race is more convenient than sequential runs but not faster, and a scheduled agent's network "
+     "effects are as irreversible as an interactive one's. `escrow ask` proposals come from a small model and "
+     "can be wrong, which is why they are staged and reviewed. All measurements come from one machine under "
+     "WSL2.")
 
 # ----------------------------------------------------------------- V conclusion
 heading("Conclusion and Future Work")
@@ -475,11 +624,15 @@ para("Escrow OS shows that a stock Ubuntu kernel already provides everything nee
      "reversible transactions without root: overlayfs in user namespaces for staging, seccomp, Landlock and "
      "namespaces for confinement, and cgroup v2 for resources. Packaged as the OS default, the approach "
      f"contained all {n_att} attack behaviours we tried at a cost of about {ms(start_coding)} per session, and "
-     "it turns many per-command approvals into one informed decision per task.")
+     "it turns many per-command approvals into one informed decision per task. The same staging layer makes "
+     "agent workflows safe that a normal OS cannot offer cheaply: testing a result before it lands, racing "
+     "attempts, and leaving agents to run unattended with their work waiting for review.")
 para("Future work includes subordinate uid maps so that system changes can be staged and committed with "
      "`pkexec`, a per-agent egress allowlist, fanotify to attribute decoy access to a process, a signed ledger "
-     "head, AppArmor testing on an installed system, and an "
-     "inference broker that schedules local-model requests from several agents with per-agent token quotas.")
+     "head and AppArmor testing on an installed system. On the agent side, the next steps are an MCP server "
+     "inside each session through which an agent can ask for a check or a review, an inference broker that "
+     "schedules local-model requests from several agents with per-agent token quotas, and an MCP tool "
+     "gateway with per-agent allowlists and tool descriptions pinned by hash.")
 
 # ----------------------------------------------------------------- references
 p = para("REFERENCES", 10, align=WD_ALIGN_PARAGRAPH.CENTER, indent=False, before=8, after=4, keep=True)

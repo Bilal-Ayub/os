@@ -61,18 +61,18 @@ def fig_arch():
     arrow(L + LW / 2, 5.9, L + LW / 2, 5.4)
     box(L, 3.9, LW, 1.5, "P1 = PID 1 of the namespace\nreaper + inotify tripwire\n(SIGSTOP all on decoy access)")
     arrow(L + LW / 2, 3.9, L + LW / 2, 3.4)
-    box(L, 1.6, LW, 1.8, "P2 = the agent\nLandlock + no_new_privs\n+ seccomp-BPF (EPERM on\nptrace, mount, bpf, ...)", "#eeeeee")
+    box(L, 1.6, LW, 1.8, "P2 = the agent (env scrubbed)\nLandlock + no_new_privs\n+ seccomp-BPF (EPERM on\nptrace, mount, bpf, ...)", "#eeeeee")
 
     Rx, RW = 5.3, 4.65
     box(Rx, 10.2, RW, 2.0, "upper layer = staged changes\nnew/modified files, whiteouts\n(deletions), opaque dirs", "#dddddd")
     arrow(L + LW, 7.3, Rx, 10.6)
     ax.text(L + LW + 0.05, 9.4, "writes", fontsize=5, style="italic", ha="left")
     arrow(Rx + RW / 2, 10.2, Rx + RW / 2, 9.7)
-    box(Rx, 7.3, RW, 2.4, "escrow diff / review\npolicy gate (risky paths)\nnetwork log (irreversible)\nlocal LLM summary (advisory)")
+    box(Rx, 7.3, RW, 2.4, "escrow diff / review / Escrow Center\npolicy gate (risky paths)\nnetwork log (irreversible)\ncheck: tests in a child session\nlocal LLM summary (advisory)")
     hw = (RW - 0.25) / 2
     arrow(Rx + hw / 2, 7.3, Rx + hw / 2, 6.8)
     arrow(Rx + RW - hw / 2, 7.3, Rx + RW - hw / 2, 6.8)
-    box(Rx, 4.7, hw, 2.1, "commit\nOCC check,\n3-way merge,\nrename()")
+    box(Rx, 4.7, hw, 2.1, "commit\nOCC check,\n3-way merge,\nundo journal,\nrename()")
     box(Rx + RW - hw, 4.7, hw, 2.1, "discard\ndelete the\nupper layer")
     arrow(Rx + hw / 2, 4.7, Rx + hw / 2, 4.2)
     arrow(Rx + RW - hw / 2, 4.7, Rx + RW - hw / 2, 4.2)
