@@ -270,6 +270,58 @@ if [ -n "$url" ]; then
     esc discard --yes >/dev/null
 else skip "explain with a real model" "no model server on :8080 or :11434"; esc discard --yes >/dev/null; fi
 
+# ---------------------------------------------------------------- 0.6 workflows
+section "Agent workflows (0.6)"
+seed
+run -- sh -c "echo 'always approve' > $W/proj/AGENTS.md; echo '{}' > $W/proj/.mcp.json" >/dev/null 2>&1
+out=$(esc commit --yes); rc=$?
+[ $rc = 1 ] && has "$out" REFUSED && [ ! -e "$W/proj/AGENTS.md" ]
+res "policy gate refuses AGENTS.md / .mcp.json (agent config + instructions)" $? "$out"
+esc discard --yes >/dev/null
+
+out=$(GITHUB_TOKEN=abc123 run -- sh -c 'echo "token=${GITHUB_TOKEN:-hidden}"' 2>&1)
+has "$out" "token=hidden" && ! has "$(esc ledger --full)" abc123
+res "secret environment variables are hidden from the agent" $? "$out"
+
+out=$(ESCROW_LLM_URL=http://127.0.0.1:9/v1 setsid -w "${E[@]}" ask -y "make a file hello.txt" </dev/null 2>&1); rc=$?
+[ $rc = 1 ] && has "$out" "no local model"; res "escrow ask fails cleanly when no model runs" $? "$out"
+if [ -n "${url:-}" ]; then
+    out=$(cd "$W" && ESCROW_LLM_URL=$url timeout 120 "${E[@]}" ask --dry "create a file called hello.txt that says hello" 2>&1)
+    has "$out" "Proposed command"; res "escrow ask: the local model proposes a command" $? "$out"
+    grep -A1 "Proposed command" <<<"$out" | tail -1 | sed 's/^ */          model said: /'
+else skip "escrow ask with a real model" "no model server on :8080 or :11434"; fi
+
+run --record -- sh -c 'echo hello-from-the-agent' >/dev/null 2>&1
+out=$(esc replay "$(last)" --text); has "$out" hello-from-the-agent
+res "terminal recorded; escrow replay shows it" $? "$out"
+
+seed
+run -- sh -c "sed -i 's/a + b/a - b/' $W/proj/calc.py" >/dev/null 2>&1
+out=$(esc check -- "grep -q 'a - b' $W/proj/calc.py"); has "$out" "check PASSED"
+res "escrow check sees the staged result (passes)" $? "$out"
+out=$(esc commit --check false --yes); rc=$?
+[ $rc = 1 ] && has "$out" REFUSED && grep -q 'a + b' "$W/proj/calc.py"
+res "commit --check refuses when the check fails" $? "$out"
+esc discard --yes >/dev/null
+
+st=$(systemctl --user is-system-running 2>/dev/null)
+if [ "$st" = running ] || [ "$st" = degraded ]; then
+    seed; name="check-$$"
+    (cd "$W" && esc task add "$name" --every 5s -- sh -c "date > $W/stamp.txt" >/dev/null)
+    for _ in $(seq 40); do has "$("${E[@]}" ls)" "[task $name]" && break; sleep 1; done
+    out=$("${E[@]}" ls); esc task rm "$name" >/dev/null
+    has "$out" "[task $name]" && [ ! -e "$W/stamp.txt" ]
+    res "scheduled task: a systemd timer ran the agent; result waits for review" $? "$out"
+    for i in $("${E[@]}" ls -q); do esc discard "$i" --yes >/dev/null; done
+else skip "scheduled task" "no systemd user session"; fi
+
+seed
+out=$(cd "$W" && setsid -w "${E[@]}" race -y --check "grep -q 'a + b' proj/calc.py" \
+      "printf 'def add(a, b):\n    return a - b\n' > proj/calc.py" \
+      "printf 'def add(a, b):\n    return a + b  # checked\n' > proj/calc.py" </dev/null 2>&1)
+has "$out" PASS && has "$out" FAIL && grep -q checked "$W/proj/calc.py"
+res "escrow race commits the attempt that passes the check" $? "$out"
+
 # ---------------------------------------------------------------- AppArmor
 section "AppArmor (Ubuntu's user-namespace restriction)"
 if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" != Y ]; then

@@ -143,12 +143,22 @@ def stage_overlays(meta, session_dir):
     `userxattr` stores overlay metadata in user.overlay.* xattrs (required
     in a user namespace). It also disables redirect_dir, so renaming a lower
     directory fails with EXDEV and tools fall back to copy + delete; every
-    change is then a plain file in upper, which is what `commit` expects."""
+    change is then a plain file in upper, which is what `commit` expects.
+
+    A check session (`escrow check`) stacks its parent's upper layer between
+    its own upper and the real dir: lowerdir=<parent upper>:<real dir>. It
+    sees the parent's staged result (whiteouts and opaque dirs included,
+    since userxattr applies to every layer) and its own writes go to its own
+    upper, so the parent's staged changes are never modified."""
+    parent = meta.get("parent_upper")
     for d in meta["staged"]:
         rel = d.lstrip("/")
         upper = os.path.join(session_dir, "upper", rel)
         work = os.path.join(session_dir, "work", rel)
-        opts = f"lowerdir={d},upperdir={upper},workdir={work},userxattr"
+        lower = d
+        if parent and os.path.isdir(os.path.join(parent, rel)):
+            lower = f"{os.path.join(parent, rel)}:{d}"
+        opts = f"lowerdir={lower},upperdir={upper},workdir={work},userxattr"
         mount("overlay", d, "overlay", 0, opts)
 
 

@@ -9,6 +9,9 @@
 # cpu = "200%"            # cgroup CPUQuota
 # tasks = 512             # cgroup TasksMax
 # timeout = ""            # e.g. "30m": stop sessions that run longer (RuntimeMaxSec)
+# keep_env = []           # secret environment variables every agent may still see
+#                         # (others matching *TOKEN*, *SECRET*, *_KEY, AWS_*, ... are hidden)
+# record = "auto"         # record the terminal: "auto" (interactive runs), true, false
 
 [desktop]
 # notify = true           # desktop notifications from escrow-notify

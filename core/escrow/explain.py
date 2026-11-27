@@ -1,4 +1,8 @@
-"""`escrow explain`: a local language model summarises a session for review.
+"""`escrow explain` and `escrow ask`: the local language model.
+
+`explain` summarises a session for review; `ask` turns a request in plain
+English into one shell command, which escrow then runs inside a staged
+session (the transaction is what makes an AI-written command safe to run).
 
 The model runs on this machine (llama.cpp's llama-server, Ollama, or anything
 else that speaks the OpenAI-compatible /v1/chat/completions API), so the diff
@@ -101,7 +105,7 @@ def build_prompt(session_meta, stat_lines, diff_text, verified, network_lines):
     )
 
 
-def _parse(content):
+def _parse(content, schema=SCHEMA):
     content = content.strip()
     if content.startswith("```"):
         content = content.strip("`")
@@ -110,24 +114,27 @@ def _parse(content):
         data = json.loads(content[content.find("{"): content.rfind("}") + 1])
     except ValueError:
         raise ExplainError(f"the model did not return JSON: {content[:200]!r}")
-    for key in SCHEMA["required"]:
+    if not isinstance(data, dict):
+        raise ExplainError(f"the model did not return a JSON object: {content[:200]!r}")
+    for key in schema["required"]:
         data.setdefault(key, "" if key != "concerns" else [])
     return data
 
 
-def explain(prompt, timeout=180):
+def _chat(system, prompt, schema, name, max_tokens, timeout):
+    """One chat completion constrained to `schema`. Returns (dict, url, model)."""
     urls, model = config()
     errors = []
     for base in urls:
         base = base.rstrip("/")
         payload = {
             "model": _pick_model(base, model),
-            "messages": [{"role": "system", "content": SYSTEM},
+            "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": prompt}],
             "temperature": 0.1,
-            "max_tokens": 600,
+            "max_tokens": max_tokens,
             "response_format": {"type": "json_schema",
-                                "json_schema": {"name": "review", "schema": SCHEMA}},
+                                "json_schema": {"name": name, "schema": schema}},
         }
         try:
             data = _request(base + "/chat/completions", payload, timeout)
@@ -149,8 +156,53 @@ def explain(prompt, timeout=180):
             content = data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError):
             raise ExplainError(f"unexpected reply from {base}")
-        return _parse(content), base, payload["model"]
+        return _parse(content, schema), base, payload["model"]
     raise ExplainError(
         "no local model is running (" + "; ".join(errors) + ").\n"
         "  Start one, e.g.:  llama-server -m <model>.gguf --port 8080\n"
         "  or set ESCROW_LLM_URL / [llm] url in /etc/escrow/escrow.toml")
+
+
+def explain(prompt, timeout=180):
+    return _chat(SYSTEM, prompt, SCHEMA, "review", 600, timeout)
+
+
+# ---------------------------------------------------------------- escrow ask
+
+# Kept short and concrete: the default model is small (1.5-2B parameters).
+ASK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "command": {"type": "string", "description": "one POSIX sh command line"},
+        "explanation": {"type": "string", "description": "one short sentence"},
+        "risk": {"type": "string", "enum": ["low", "medium", "high"]},
+    },
+    "required": ["command", "explanation", "risk"],
+}
+
+ASK_SYSTEM = (
+    "You turn a request into ONE shell command for Ubuntu Linux. "
+    "The command runs with sh in the current folder. Do not use sudo. "
+    "Answer only with JSON: {\"command\": ..., \"explanation\": ..., \"risk\": ...}.\n"
+    "Example request: make a file a.txt that says hi\n"
+    "Example answer: {\"command\": \"echo hi > a.txt\", "
+    "\"explanation\": \"Writes hi into a.txt.\", \"risk\": \"low\"}"
+)
+
+
+def ask_prompt(request, cwd):
+    try:
+        names = sorted(n for n in os.listdir(cwd) if not n.startswith("."))[:20]
+    except OSError:
+        names = []
+    return (f"Current folder: {cwd}\n"
+            f"Files here: {', '.join(names) or 'none'}\n"
+            f"Request: {request}\n")
+
+
+def ask(request, cwd, timeout=180):
+    data, url, model = _chat(ASK_SYSTEM, ask_prompt(request, cwd), ASK_SCHEMA, "command", 200, timeout)
+    data["command"] = str(data.get("command") or "").strip()
+    if not data["command"]:
+        raise ExplainError("the model did not propose a command")
+    return data, url, model

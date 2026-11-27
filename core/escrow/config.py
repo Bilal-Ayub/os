@@ -1,6 +1,8 @@
 """Escrow settings: built-in defaults < /etc/escrow/escrow.toml < ~/.config/escrow/escrow.toml.
 
     [run]       profile, memory, cpu, tasks, timeout   defaults for `escrow run`
+                keep_env = [...]   secret env names the agent may still see
+                record = "auto"|true|false   record the terminal (auto: when interactive)
     [desktop]   notify = true|false, explain = "auto"|"off"
     [llm]       url, model                             (see explain.py)
 
@@ -14,7 +16,8 @@ import tomllib
 
 SYSTEM = "/etc/escrow/escrow.toml"
 DEFAULTS = {
-    "run": {"profile": "coding", "memory": "4G", "cpu": "200%", "tasks": 512, "timeout": ""},
+    "run": {"profile": "coding", "memory": "4G", "cpu": "200%", "tasks": 512, "timeout": "",
+            "keep_env": [], "record": "auto"},
     "desktop": {"notify": True, "explain": "auto"},
     "llm": {},
 }
@@ -72,7 +75,7 @@ def save_user(settings):
 
 
 def parse_duration(text):
-    """'90', '90s', '5m', '1h', '1h30m' -> seconds (int). '' or None -> None."""
+    """'90', '90s', '5m', '1h', '1h30m', '1d' -> seconds (int). '' or None -> None."""
     if text in (None, "", 0):
         return None
     s = str(text).strip().lower()
@@ -82,11 +85,11 @@ def parse_duration(text):
     for ch in s:
         if ch.isdigit():
             num += ch
-        elif ch in "smh" and num:
-            total += int(num) * {"s": 1, "m": 60, "h": 3600}[ch]
+        elif ch in "smhd" and num:
+            total += int(num) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[ch]
             num = ""
         else:
-            raise ValueError(f"bad duration {text!r} (use e.g. 90s, 5m, 1h)")
+            raise ValueError(f"bad duration {text!r} (use e.g. 90s, 5m, 1h, 1d)")
     if num:
         total += int(num)
     if total <= 0:

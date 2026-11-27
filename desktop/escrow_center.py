@@ -169,7 +169,9 @@ class CenterWindow(Gtk.ApplicationWindow):
         nb.append_page(self._scrolled(self.net), Gtk.Label(label="# network"))
         self.events = self._textview()
         nb.append_page(self._scrolled(self.events), Gtk.Label(label="# events"))
-        ai = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.transcript = self._textview()
+        nb.append_page(self._scrolled(self.transcript), Gtk.Label(label="# transcript"))
+        ai =Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         ab = Gtk.Button(label="ask the local model (advisory only)", halign=Gtk.Align.START)
         ab.connect("clicked", self._explain)
         self.ai_button = ab
@@ -294,7 +296,8 @@ class CenterWindow(Gtk.ApplicationWindow):
             f"  session {d['id']}  {status_tag(d)}\n"
             f"  {span('$ ' + cmd, 'fg', True)}\n"
             f"  {span(f'profile {d['profile']} · exit {d['exit_code']} · cwd {d['cwd']} · '
-                       f'mem {lim.get('memory')} cpu {lim.get('cpu')} tasks {lim.get('tasks')}', 'dim')}")
+                       f'mem {lim.get('memory')} cpu {lim.get('cpu')} tasks {lim.get('tasks')}', 'dim')}"
+            + self._extra_head(d))
         ticked = {row[2]: row[0] for row in self.cstore}
         self.cstore.clear()
         kinds = {"A": span("A", "green", True), "M": span("M", "amber", True),
@@ -333,7 +336,23 @@ class CenterWindow(Gtk.ApplicationWindow):
             ev.append((f"changed on disk since the session started (3-way merge at commit): "
                        f"{', '.join(d['conflicts'])}", "amber"))
         self._write(self.events, ev or [("no events", "dim")])
+        tr = d.get("transcript")
+        self._write(self.transcript, [(tr.rstrip("\n"), None)] if tr else [
+            ("not recorded (interactive runs are recorded; or: escrow run --record -- ...)", "dim")])
         self._sensitize(d)
+
+    def _extra_head(self, d):
+        """0.6: scheduled task, last check, hidden secret variables."""
+        bits = []
+        if d.get("task"):
+            bits.append(span(f"scheduled task {d['task']}", "amber"))
+        if d.get("checks"):
+            c = d["checks"][-1]
+            bits.append(span(f"check passed: {c['cmd']}", "green") if c["passed"]
+                        else span(f"check FAILED: {c['cmd']}", "red", True))
+        if d.get("env_scrubbed"):
+            bits.append(span(f"{len(d['env_scrubbed'])} secret env var(s) hidden", "dim"))
+        return ("\n  " + " · ".join(bits)) if bits else ""
 
     def _sensitize(self, d):
         st = d["status"] if d else None

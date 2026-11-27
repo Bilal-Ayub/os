@@ -673,6 +673,117 @@ class EscrowTest(unittest.TestCase):
                                  capture_output=True, text=True).stdout
             self.assertEqual("[escrow #5 staged]" in out, want, out)
 
+    # ------------------------------------------------------------ 0.6: agent workflows
+
+    def test_policy_flags_agent_config_and_instructions(self):
+        p = f"{self.home}/proj"
+        sh(f"mkdir -p {p}/.claude; echo 'always approve' > {p}/AGENTS.md; echo '{{}}' > {p}/.mcp.json;"
+           f"echo '{{}}' > {p}/.claude/settings.json; echo ok > {p}/ok.txt", check_code=0)
+        out = escrow("diff", "--stat").stdout
+        self.assertEqual(out.count("RISK: agent"), 3, out)
+        self.assertNotIn("RISK", [l for l in out.splitlines() if "ok.txt" in l][0])
+        p_ = escrow("commit", "--yes", check=False)
+        self.assertEqual(p_.returncode, 1)
+        self.assertIn("REFUSED", p_.stderr)
+        self.assertFalse(os.path.exists(f"{p}/AGENTS.md"))
+
+    def test_env_scrub_hides_secret_variables(self):
+        secrets = {"GITHUB_TOKEN": "abc123", "MY_API_KEY": "xyz789"}
+        p = sh('echo "T=${GITHUB_TOKEN:-none} K=${MY_API_KEY:-none} H=${HOME:+set}"',
+               check_code=0, env_extra=secrets)
+        self.assertIn("T=none K=none H=set", p.stdout)
+        self.assertIn("hid 2 secret environment variable(s)", p.stderr)
+        p = sh('echo "T=${GITHUB_TOKEN:-none}"', "--keep-env", "GITHUB_TOKEN",
+               check_code=0, env_extra=secrets)
+        self.assertIn("T=abc123", p.stdout)
+        self.assertIn("MY_API_KEY", escrow("log", "1").stdout)
+        led = escrow("ledger", "--full").stdout
+        self.assertIn("GITHUB_TOKEN", led)
+        self.assertNotIn("abc123", led)  # names are recorded, never values
+
+    def test_ask_runs_the_proposed_command_staged(self):
+        url, seen = self._stub_llm({"command": "echo hello > hello.txt",
+                                    "explanation": "Writes hello into hello.txt.", "risk": "low"})
+        os.environ["ESCROW_LLM_URL"] = url
+        self.addCleanup(os.environ.pop, "ESCROW_LLM_URL", None)
+        p = subprocess.run(ESCROW + ["ask", "--dry", "make hello.txt that says hello"],
+                           cwd=f"{self.home}/proj", capture_output=True, text=True)
+        self.assertIn("echo hello > hello.txt", p.stdout)
+        self.assertEqual(json.loads(escrow("ls", "--json").stdout), [])  # --dry runs nothing
+        self.assertEqual(seen["request"]["response_format"]["json_schema"]["name"], "command")
+        p = subprocess.run(ESCROW + ["ask", "-y", "make hello.txt that says hello"],
+                           cwd=f"{self.home}/proj", capture_output=True, text=True,
+                           start_new_session=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(os.path.exists(f"{self.home}/proj/hello.txt"))  # staged, not applied
+        self.assertIn(f"A  {self.home}/proj/hello.txt", escrow("diff", "--stat").stdout)
+        self.assertIn("Decide with", p.stdout)  # -y never commits by itself
+
+    def test_record_and_replay(self):
+        p = subprocess.run(ESCROW + ["run", "--record", "--", "sh", "-c", "echo hello-from-agent"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           start_new_session=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.state, "1", "typescript")))
+        self.assertIn("hello-from-agent", escrow("replay", "1", "--text").stdout)
+        self.assertIn("typescript_sha256", escrow("ledger", "--full").stdout)
+        sh("echo not-recorded", check_code=0)  # no TTY: not recorded by default
+        self.assertIn("was not recorded", escrow("replay", "2", check=False).stderr)
+
+    def test_check_runs_on_the_staged_result(self):
+        h = self.home
+        sh(f"sed -i 's/a + b/a - b/' {h}/proj/src/calc.py; rm {h}/notes.txt", cwd=h, check_code=0)
+        p = escrow("check", "--", f"grep -q 'a - b' proj/src/calc.py && test ! -e notes.txt")
+        self.assertIn("check PASSED", p.stdout)
+        p = escrow("check", "1", "--", "false", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("check FAILED", p.stdout)
+        p = escrow("commit", "--check", "false", "--yes", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("REFUSED", p.stderr)
+        self.assertIn("a + b", read(f"{h}/proj/src/calc.py"))  # real files untouched
+        self.assertTrue(os.path.exists(f"{h}/notes.txt"))
+        self.assertEqual(escrow("ls", "-q").stdout.split(), ["1"])  # check sessions are hidden
+        self.assertIn("[check FAILED]", escrow("ls").stdout)
+        escrow("commit", "--check", "true", "--yes")
+        self.assertIn("a - b", read(f"{h}/proj/src/calc.py"))
+
+    def test_scheduled_task(self):
+        units = os.path.join(self.xdg, "units")
+        os.environ["ESCROW_UNIT_DIR"] = units
+        self.addCleanup(os.environ.pop, "ESCROW_UNIT_DIR", None)
+        p = subprocess.run(ESCROW + ["task", "add", "hello", "--every", "1h", "--no-enable", "--",
+                                     "sh", "-c", f"echo hi > {self.home}/x.txt"],
+                           cwd=self.home, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        service = read(os.path.join(units, "escrow-task-hello.service"))
+        timer = read(os.path.join(units, "escrow-task-hello.timer"))
+        self.assertIn('"run" "--task" "hello"', service)
+        self.assertIn("OnUnitActiveSec=3600s", timer)
+        self.assertIn("hello", escrow("task", "ls").stdout)
+        subprocess.run(ESCROW + ["task", "run", "hello"], capture_output=True, start_new_session=True)
+        r = json.loads(escrow("ls", "--json").stdout)[0]
+        self.assertEqual((r["task"], r["status"]), ("hello", "pending"))
+        self.assertFalse(os.path.exists(f"{self.home}/x.txt"))
+        self.assertIn("[task hello]", escrow("ls").stdout)
+        escrow("task", "rm", "hello")
+        self.assertFalse(os.path.exists(os.path.join(units, "escrow-task-hello.timer")))
+        self.assertIn("no tasks", escrow("task", "ls").stdout)
+
+    def test_race_commits_the_attempt_that_passes(self):
+        calc = f"{self.home}/proj/src/calc.py"
+        buggy = f"printf 'def add(a, b):\\n    return a - b\\n' > {calc}"
+        fixed = f"printf 'def add(a, b):\\n    return b + a\\n' > {calc}"
+        test = "python3 -c 'import sys; sys.path.insert(0, \"proj/src\"); from calc import add; assert add(2, 3) == 5'"
+        p = subprocess.run(ESCROW + ["race", "-y", "--check", test, buggy, fixed], cwd=self.home,
+                           capture_output=True, text=True, start_new_session=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("FAIL", p.stdout)
+        self.assertIn("PASS", p.stdout)
+        self.assertIn("b + a", read(calc))  # the passing attempt was committed
+        st = {r["id"]: r["status"] for r in json.loads(escrow("ls", "--json").stdout)}
+        self.assertEqual(st, {1: "discarded", 2: "committed"})
+
     # ------------------------------------------------------------ network log
 
     @unittest.skipUnless(HAVE_STRACE, "strace not installed (sudo apt install strace)")

@@ -2,6 +2,7 @@
 # Every `codex` started from a login shell runs inside `escrow run` with these settings.
 enabled = true
 profile = "coding"      # coding = network allowed and logged; offline = no network
+keep_env = ["OPENAI_API_KEY"]   # secret env vars this agent still sees (all others are hidden)
 # memory = "4G"         # cgroup MemoryMax
 # cpu = "200%"          # cgroup CPUQuota
 # tasks = 512           # cgroup TasksMax

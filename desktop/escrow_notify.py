@@ -78,7 +78,7 @@ class Watcher:
         panicked = []
         for sid in session.session_ids(self.root):
             m = read_meta(self.root, sid)
-            if m is None:
+            if m is None or m.get("check_of"):  # throwaway check sessions: not news
                 continue
             st = m.get("status")
             ev = read_events(self.root, sid)
@@ -102,7 +102,11 @@ class Watcher:
                            f"stopped after {m.get('timeout')} s; what it wrote is kept for review", sid)
                 elif st == "pending" and not m.get("tainted") and sid not in panicked:
                     n = len(changes.scan(session.Session(self.root, sid)))
-                    notify(f"{agent} finished", f"{n} change(s) waiting for review (session {sid})", sid)
+                    if m.get("task"):  # the review inbox for unattended agents
+                        notify(f"scheduled task {m['task']} finished",
+                               f"{n} change(s) waiting for review (session {sid})", sid)
+                    else:
+                        notify(f"{agent} finished", f"{n} change(s) waiting for review (session {sid})", sid)
         if panicked:
             notify("Escrow OS: PANIC", f"stopped session(s) {', '.join(map(str, panicked))}; "
                    "their staged changes are kept", None, "critical")

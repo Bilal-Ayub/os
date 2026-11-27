@@ -42,6 +42,14 @@ _HOME_RULES = [
     (".config/escrow", True, "escrow configuration"),
 ]
 
+# Agent config that can run commands (MCP servers, hooks). Matched on the path
+# suffix anywhere, so a project's own copy and the one in $HOME both count.
+_AGENT_CONFIG = ("/.mcp.json", "/.claude/settings.json", "/.claude/settings.local.json",
+                 "/.codex/config.toml", "/.gemini/settings.json", "/.cursor/mcp.json")
+# Files every future agent reads as instructions: text planted here steers the
+# next agent that opens the folder (prompt-injection persistence).
+_AGENT_INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules")
+
 
 def _reason(path, home):
     if path.startswith("/etc/"):
@@ -52,6 +60,11 @@ def _reason(path, home):
         return "repository git config: can set hooks (core.hooksPath) and helpers"
     if path.endswith(("/.envrc", "/.vscode/tasks.json", "/.vscode/settings.json")):
         return "runs automatically when the folder is opened"
+    if path.endswith(_AGENT_CONFIG) or "/.claude/hooks/" in path or path.endswith("/.claude/hooks"):
+        return "agent config: can make the next agent run commands (MCP servers, hooks)"
+    if (os.path.basename(path) in _AGENT_INSTRUCTIONS
+            or path.endswith("/.github/copilot-instructions.md")):
+        return "agent instructions: read by every future agent (prompt-injection persistence)"
     for rel, prefix, reason in _HOME_RULES:
         target = os.path.join(home, rel)
         if path == target or (prefix and path.startswith(target + "/")):
