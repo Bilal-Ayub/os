@@ -100,7 +100,7 @@ Checked by booting it in QEMU (UEFI, Secure Boot with Microsoft keys, 4 GB RAM):
 |---|---|
 | GRUB menu / desktop / installer | "Try or Install Escrow OS"; Escrow wallpaper; "Install Escrow OS" icon; live user and hostname `escrow` |
 | `/etc/os-release` | `Escrow OS 0.3 (based on Ubuntu 26.04.1 LTS)` |
-| AppArmor, userns restriction **on** | plain `unshare -U` denied; `escrow run` works (the profile allows `escrow-enter` only) |
+| AppArmor, userns restriction **on** | plain `unshare -Urm` fails (Ubuntu moves it into the `unprivileged_userns` profile: no capabilities, so no uid map or mount namespace); `escrow run` works (the profile allows `escrow-enter` only). The live session turns AppArmor off on purpose; `demo/demo-all.sh` turns it on the way an installed system does (all profiles + restriction) |
 | Packaged demo (`/usr/share/doc/escrow/examples/run-demo.sh`) | exit 0, fingerprint UNCHANGED after the rogue agent |
 | `escrow explain` against the built-in service | answered in 9 s |
 | 0.5.0: GRUB theme under Secure Boot | loads (the signed GRUB has gfxmenu and png) |
@@ -172,12 +172,33 @@ tiny; the AI one works with the small built-in model (Qwen2.5-1.5B).
 ## Demo
 
 ```sh
+demo/demo-all.sh          # ALL of the below + system, AI and desktop checks, one summary table
 demo/run-demo.sh          # PAUSE=1 demo/run-demo.sh waits between steps (for a live demo)
 demo/check-features.sh    # tries every feature once, prints PASS / FAIL / SKIP
 demo/agent-workflows.sh   # the seven 0.6 features, one tiny step each (PAUSE=1 for live)
 ```
 
-Both use the installed `escrow`; prefix `ESCROW_DEV=1` to use the repo copy.
+They use the installed `escrow`; prefix `ESCROW_DEV=1` to use the repo copy.
+
+**Bundled with the OS (0.6.3+), nothing to download.** The `escrow` package ships the
+scripts in `/usr/share/escrow/demos/` (also linked from `/usr/share/doc/escrow/examples/`)
+plus a launcher command, and the ISO puts a copy in every home folder
+(`~/escrow-demo-scripts`):
+
+```sh
+escrow-demo               # everything, one summary (~3 min; ~/escrow-demo-results/<time>/)
+escrow-demo features      # check-features.sh
+escrow-demo story         # run-demo.sh, all steps;  escrow-demo rogue = step by step (presenting)
+escrow-demo workflows     # agent-workflows.sh
+escrow-demo copy | list   # copy the scripts to ~/escrow-demo-scripts | show where they are
+```
+
+Also in the menu as **Escrow demos** and on the Welcome screen ("run all demos").
+Don't run copies from `/tmp`: every session has its own private `/tmp`.
+
+To test an ISO end to end from WSL/Linux: `bash iso/test-iso.sh [ISO] [--installed] [--keep]`
+boots it in QEMU, types the command into the live desktop and collects the results in
+`~/iso-build/demo-results/`; with `--keep`, `bash iso/vmrun.sh 'CMD'` runs one command in the VM.
 
 A "rogue agent" deletes a notes file, runs `rm -rf ~/escrow-demo/photos`,
 breaks the project code, appends a `curl | sh` line to `~/.bashrc`, opens

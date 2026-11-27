@@ -20,7 +20,11 @@ from ui import GLib, Gtk, label  # noqa: E402
 
 MARK = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                     "escrow", "welcome-done")
-DEMO = "/usr/share/doc/escrow/examples/run-demo.sh"
+DEMOS = "/usr/share/escrow/demos"                    # all demo scripts (escrow 0.6.3+)
+DEMO = os.path.join(DEMOS, "run-demo.sh")
+if not os.path.exists(DEMO):
+    DEMO = "/usr/share/doc/escrow/examples/run-demo.sh"
+ALL_DEMOS = shutil.which("escrow-demo")
 README = "/usr/share/doc/escrow/README.md"
 
 DIAGRAM = """\
@@ -39,7 +43,7 @@ class Welcome(Gtk.Window):
     def __init__(self):
         super().__init__(title="welcome to escrow os")
         self.get_style_context().add_class("escrow")
-        self.set_default_size(920, 620)
+        ui.fit_to_screen(self, 920, 620)
         self.set_icon_name(ui.ICON)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.connect("destroy", Gtk.main_quit)
@@ -102,14 +106,20 @@ class Welcome(Gtk.Window):
         row = Gtk.Box(spacing=10)
         demo = Gtk.Button(label="run the rogue-agent demo")
         demo.get_style_context().add_class("suggested-action")
-        demo.connect("clicked", self._run_demo)
+        demo.connect("clicked", lambda *_: self._in_terminal(
+            "escrow: rogue-agent demo", f"PAUSE=1 bash {DEMO}"))
         demo.set_sensitive(os.path.exists(DEMO))
+        alldemos = Gtk.Button(label="run all demos", tooltip_text=(
+            "every demo and feature check in one go (escrow-demo, ~3 min); "
+            "the scripts are also in ~/escrow-demo-scripts"))
+        alldemos.connect("clicked", lambda *_: self._in_terminal("escrow: all demos", ALL_DEMOS))
+        alldemos.set_sensitive(bool(ALL_DEMOS))
         center = Gtk.Button(label="open escrow center")
         center.connect("clicked", lambda *_: self._spawn([self._which("escrow-center",
                                                                        "escrow_center.py")]))
         term = Gtk.Button(label="open a terminal")
         term.connect("clicked", lambda *_: self._spawn(["exo-open", "--launch", "TerminalEmulator"]))
-        for w in (demo, center, term):
+        for w in (demo, alldemos, center, term):
             row.pack_start(w, False, False, 0)
         b.pack_start(row, False, False, 6)
         b.pack_start(label("# commands", ("section",)), False, False, 6)
@@ -119,7 +129,8 @@ class Welcome(Gtk.Window):
             "  escrow review                     see the diff, then commit or discard\n"
             "  escrow undo | blame <file>        roll back a commit | who wrote a file\n"
             "  escrow panic   (Super+Escape)     freeze and kill every running agent\n"
-            "  escrow top | ledger | verify      watch, audit, check the hash chain",
+            "  escrow top | ledger | verify      watch, audit, check the hash chain\n"
+            "  escrow-demo [rogue|features|...]  run the bundled demos (~/escrow-demo-scripts)",
             ("dim",), selectable=True), False, False, 0)
         return b
 
@@ -164,10 +175,10 @@ class Welcome(Gtk.Window):
         except OSError as e:
             print(f"escrow-welcome: {cmd[0]}: {e.strerror}", file=sys.stderr)
 
-    def _run_demo(self, *_):
-        script = f"PAUSE=1 bash {DEMO}; echo; read -r -p 'demo finished: press enter to close ' _"
+    def _in_terminal(self, title, command):
+        script = f"{command}; echo; read -r -p 'demo finished: press enter to close ' _"
         if shutil.which("xfce4-terminal"):
-            self._spawn(["xfce4-terminal", "--title", "escrow: rogue-agent demo", "--geometry", "110x40",
+            self._spawn(["xfce4-terminal", "--title", title, "--geometry", "110x40",
                          "-x", "bash", "-c", script])
         elif shutil.which("gnome-terminal"):
             self._spawn(["gnome-terminal", "--", "bash", "-c", script])

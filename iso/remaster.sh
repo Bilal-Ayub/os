@@ -128,6 +128,13 @@ ln -sf /etc/systemd/system/var-lib-escrow.mount "$ROOT/etc/systemd/system/local-
 grep -q "^Theme=escrow" "$ROOT/etc/plymouth/plymouthd.conf" 2>/dev/null ||
     printf '[Daemon]\nTheme=escrow\n' >> "$ROOT/etc/plymouth/plymouthd.conf"
 
+# The demo scripts in every new home folder (live user included): ~/escrow-demo-scripts.
+# Not under /tmp: each escrow session has a private /tmp. `escrow-demo` runs the
+# packaged copies in /usr/share/escrow/demos, so this copy is only for reading/editing.
+install -d -m 0755 "$ROOT/etc/skel/escrow-demo-scripts"
+install -m 0755 "$ROOT"/usr/share/escrow/demos/*.sh "$ROOT/etc/skel/escrow-demo-scripts/"
+ls "$ROOT/etc/skel/escrow-demo-scripts"
+
 chroot "$ROOT" sh -c 'apt-get clean; rm -rf /var/lib/apt/lists/* /tmp/escrow-debs'
 rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/resolv.conf"
 [ -e "$WORK/resolv.conf.orig" ] || [ -L "$WORK/resolv.conf.orig" ] && mv "$WORK/resolv.conf.orig" "$ROOT/etc/resolv.conf"

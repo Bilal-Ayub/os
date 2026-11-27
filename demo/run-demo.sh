@@ -68,8 +68,8 @@ sleep 0.1
 A=$("${ESCROW[@]}" ls -q | tail -1)
 "${ESCROW[@]}" run -- sed -i 's/import calc/import calc\ncalc.add(2, 3)  # -> 5/' "$D/project/README.md" 2>/dev/null
 B=$("${ESCROW[@]}" ls -q | tail -1)
-echo "--- agent A (session $A) commits first:"; "${ESCROW[@]}" commit "$A" --yes | tail -1
-echo "--- agent B (session $B) worked on the old version; its commit is merged:"; "${ESCROW[@]}" commit "$B" --yes | tail -2
+echo "--- agent A (session $A) commits first:"; "${ESCROW[@]}" commit "$A" --yes 2>&1 | grep -v "changed your mind"
+echo "--- agent B (session $B) worked on the old version; its commit is merged:"; "${ESCROW[@]}" commit "$B" --yes 2>&1 | grep -v "changed your mind"
 echo "--- README.md on disk now:"; cat "$D/project/README.md"
 
 step "11. Audit trail: hash-chained ledger, then verify the chain"

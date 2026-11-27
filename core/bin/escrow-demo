@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# escrow-demo: run the demos that ship with Escrow OS (no download needed).
+#
+#   escrow-demo                 every demo and feature check, then one summary (~3 min)
+#   escrow-demo features        the feature check only (check-features.sh, ~60 checks)
+#   escrow-demo story           the rogue-agent story, all 11 steps in one go (run-demo.sh)
+#   escrow-demo rogue           the same story step by step: Enter between steps (for presenting)
+#   escrow-demo workflows       agent workflows: ask, check, race, tasks (agent-workflows.sh)
+#   escrow-demo copy            copy the scripts to ~/escrow-demo-scripts to read or edit
+#   escrow-demo list            show where the scripts are
+#
+# Extra arguments go to the script, e.g. `escrow-demo all --no-model`.
+# Results of `escrow-demo` / `all`: ~/escrow-demo-results/<time>/summary.txt
+set -u
+DIR="${ESCROW_DEMO_DIR:-/usr/share/escrow/demos}"
+[ -d "$DIR" ] || DIR=/usr/share/doc/escrow/examples
+cmd="${1:-all}"
+[ $# -gt 0 ] && shift
+
+run() {  # run SCRIPT ARGS...
+    local s="$DIR/$1"; shift
+    [ -f "$s" ] || { echo "escrow-demo: $s is missing (reinstall the escrow package)" >&2; exit 2; }
+    exec bash "$s" "$@"
+}
+
+case "$cmd" in
+    all)       run demo-all.sh "$@" ;;
+    features)  run check-features.sh "$@" ;;
+    story)     run run-demo.sh "$@" ;;
+    rogue)     PAUSE=1; export PAUSE; run run-demo.sh "$@" ;;
+    workflows) run agent-workflows.sh "$@" ;;
+    copy)
+        dest="$HOME/escrow-demo-scripts"
+        mkdir -p "$dest" && cp -f "$DIR"/*.sh "$dest"/ && chmod +x "$dest"/*.sh
+        echo "copied to $dest:"; ls "$dest" ;;
+    list)      echo "$DIR:"; ls "$DIR" ;;
+    -h|--help|help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) echo "escrow-demo: unknown demo '$cmd' (try: escrow-demo --help)" >&2; exit 2 ;;
+esac

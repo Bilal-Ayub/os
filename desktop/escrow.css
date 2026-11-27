@@ -92,3 +92,4 @@
 .escrow notebook > header tab { background: none; background-image: none; }
 .escrow button:disabled label { color: @escrow_faint; }
 .escrow button.suggested-action label, .escrow button.panic label { color: @escrow_black; }
+.escrow button.suggested-action:disabled label { color: @escrow_faint; }   /* else black on black */

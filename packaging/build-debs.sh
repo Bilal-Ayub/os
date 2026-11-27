@@ -44,8 +44,15 @@ install -D -m 0644 "$REPO/core/etc/apparmor.d/escrow"  "$R/etc/apparmor.d/escrow
 install -D -m 0644 "$REPO/core/etc/escrow.toml"        "$R/etc/escrow/escrow.toml"
 install -D -m 0644 "$REPO/README.md"                   "$R/usr/share/doc/escrow/README.md"
 install -D -m 0644 "$REPO/LICENSE"                     "$R/usr/share/doc/escrow/copyright"
-install -D -m 0755 "$REPO/demo/rogue-agent.sh"         "$R/usr/share/doc/escrow/examples/rogue-agent.sh"
-install -D -m 0755 "$REPO/demo/run-demo.sh"            "$R/usr/share/doc/escrow/examples/run-demo.sh"
+# demos: /usr/share/escrow/demos (minimal images may drop /usr/share/doc), started
+# with `escrow-demo`; the old examples/ path keeps working through per-file links
+# (dpkg will not turn the 0.6.2 directory into a symlink on upgrade)
+install -D -m 0755 "$REPO/core/bin/escrow-demo"        "$R/usr/bin/escrow-demo"
+install -d -m 0755 "$R/usr/share/escrow/demos" "$R/usr/share/doc/escrow/examples"
+for f in demo-all.sh check-features.sh run-demo.sh rogue-agent.sh agent-workflows.sh; do
+    install -m 0755 "$REPO/demo/$f"                    "$R/usr/share/escrow/demos/$f"
+    ln -s "../../../escrow/demos/$f"                   "$R/usr/share/doc/escrow/examples/$f"
+done
 finish escrow
 
 # ---- escrow-shims

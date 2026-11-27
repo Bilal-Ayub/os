@@ -77,7 +77,6 @@ class CenterWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="escrow center")
         self.get_style_context().add_class("escrow")
-        self.set_default_size(1200, 740)
         self.set_icon_name(ui.ICON)
         self.current = None        # selected session id
         self.detail = None         # its `escrow log --json`
@@ -89,6 +88,7 @@ class CenterWindow(Gtk.ApplicationWindow):
         hb = Gtk.HeaderBar(show_close_button=True, title="escrow center")
         self.set_titlebar(hb)
         self.hb = hb
+        ui.fit_to_screen(self, 1200, 740)        # after set_titlebar: it allows for the header bar
         panic = Gtk.Button(label="PANIC", tooltip_text="freeze and kill every running session "
                                                        "(their staged changes are kept)")
         panic.get_style_context().add_class("panic")
@@ -100,7 +100,7 @@ class CenterWindow(Gtk.ApplicationWindow):
             hb.pack_end(b)
 
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, position=430)
-        paned.pack1(self._build_list(), resize=False, shrink=False)
+        paned.pack1(self._build_list(), resize=False, shrink=True)
         paned.pack2(self._build_detail(), resize=True, shrink=False)
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         outer.pack_start(paned, True, True, 0)
@@ -138,7 +138,9 @@ class CenterWindow(Gtk.ApplicationWindow):
     def _build_detail(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.head = label("  select a session", ("big",), markup=True, selectable=True)
-        self.head.set_line_wrap(True)
+        # one line each, cut with "…" (full text in the tooltip): wrapping long
+        # paths made the header, and so the window, too big for small screens
+        self.head.set_ellipsize(Pango.EllipsizeMode.END)
         box.pack_start(self.head, False, False, 8)
 
         nb = Gtk.Notebook()
@@ -161,8 +163,8 @@ class CenterWindow(Gtk.ApplicationWindow):
         csw.add(cv)
         self.diff = self._textview()
         cpaned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, position=220)
-        cpaned.pack1(csw, resize=False, shrink=False)
-        cpaned.pack2(self._scrolled(self.diff), resize=True, shrink=False)
+        cpaned.pack1(csw, resize=False, shrink=True)
+        cpaned.pack2(self._scrolled(self.diff), resize=True, shrink=True)
         nb.append_page(cpaned, Gtk.Label(label="# changes"))
 
         self.net = self._textview()
@@ -289,6 +291,7 @@ class CenterWindow(Gtk.ApplicationWindow):
             return
         self.detail = d
         cmd = " ".join(d["cmd"])
+        self.head.set_tooltip_text(cmd)
         if len(cmd) > 110:
             cmd = cmd[:107] + "..."
         lim = d.get("limits") or {}
@@ -537,7 +540,7 @@ class LedgerWindow(Gtk.Window):
     def __init__(self, parent):
         super().__init__(title="escrow ledger", transient_for=parent)
         self.get_style_context().add_class("escrow")
-        self.set_default_size(1000, 560)
+        ui.fit_to_screen(self, 1000, 560)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.verdict = label("  checking the hash chain...", ("big",))
         box.pack_start(self.verdict, False, False, 8)
@@ -561,7 +564,7 @@ class SettingsDialog(Gtk.Dialog):
     def __init__(self, parent):
         super().__init__(title="settings", transient_for=parent, modal=True)
         self.get_style_context().add_class("escrow")
-        self.set_default_size(900, 560)
+        ui.fit_to_screen(self, 900, 560)
         nb = Gtk.Notebook()
         nb.append_page(ui.AppearancePanel(), Gtk.Label(label="# appearance"))
         nb.append_page(self._escrow_page(), Gtk.Label(label="# escrow"))

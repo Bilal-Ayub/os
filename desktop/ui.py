@@ -94,6 +94,52 @@ def in_thread(work, done):
     threading.Thread(target=target, daemon=True).start()
 
 
+def _workarea(win=None):
+    """The usable part of the monitor (screen minus panels), or None."""
+    disp = Gdk.Display.get_default()
+    if disp is None:
+        return None
+    gw = win.get_window() if win is not None else None
+    mon = (disp.get_monitor_at_window(gw) if gw else None) or disp.get_primary_monitor() \
+        or (disp.get_monitor(0) if disp.get_n_monitors() else None)
+    return mon.get_workarea() if mon else None
+
+
+def fit_to_screen(win, width, height, margin=24):
+    """Open win at width x height, but never larger than the screen's work area.
+
+    A fixed default size put Escrow Center's bottom buttons below the edge of a
+    small VM screen (Hyper-V's 1024x768). GTK's default size leaves out the
+    header bar (client-side titlebar, ~50 px) and the frame, so those are
+    measured once the window is mapped and the size is corrected then."""
+    area = _workarea()
+    chrome = 64 if win.get_titlebar() is not None else 0    # first guess at header bar + frame
+    if area is not None:
+        width = min(width, area.width - margin)
+        height = min(height, area.height - margin - chrome)
+    win.set_default_size(max(width, 400), max(height, 300))
+
+    def clamp(*_):
+        a = _workarea(win)
+        if a is None:
+            return False
+        w, h = win.get_size()                    # content size, as set_default_size uses
+        alloc = win.get_allocation()             # whole toplevel: + header bar and frame
+        extra_w, extra_h = max(alloc.width - w, 0), max(alloc.height - h, 0)
+        nw = min(w, a.width - margin - extra_w)
+        nh = min(h, a.height - margin - extra_h)
+        if (nw, nh) != (w, h):
+            win.resize(nw, nh)
+        x, y = win.get_position()
+        nx = min(max(x, a.x), a.x + a.width - nw - extra_w)
+        ny = min(max(y, a.y), a.y + a.height - nh - extra_h)
+        if (nx, ny) != (x, y):
+            win.move(nx, ny)
+        return False
+
+    win.connect("map-event", clamp)
+
+
 def label(text="", css=(), xalign=0.0, wrap=False, selectable=False, markup=False):
     lb = Gtk.Label(xalign=xalign)
     lb.set_markup(text) if markup else lb.set_text(text)

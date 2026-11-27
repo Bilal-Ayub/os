@@ -52,6 +52,11 @@ if [ -L /usr/lib/escrow/shims/claude ]; then
     out=$(PATH="/usr/lib/escrow/shims:$W/fakebin:$PATH" setsid -w claude </dev/null 2>&1)
     has "$out" "ESCROW_SESSION=1"; res "typing 'claude' starts it inside an escrow session" $? "$out"
 fi
+if [ "${E[0]}" = escrow ] && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' escrow 2>/dev/null)" ge 0.6.3 2>/dev/null; then
+    command -v escrow-demo >/dev/null && [ -x /usr/share/escrow/demos/demo-all.sh ] \
+        && escrow-demo list 2>&1 | grep -q check-features.sh
+    res "bundled demos: escrow-demo + /usr/share/escrow/demos" $?
+fi
 
 # ---------------------------------------------------------------- transactions
 section "Transactions: stage, diff, commit, discard"
@@ -329,8 +334,10 @@ if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" != Y ]; then
 elif [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ]; then
     skip "AppArmor profile" "restriction is off; run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=1"
 else
-    ! unshare -U true 2>/dev/null && run -- true >/dev/null 2>&1
-    res "plain unshare denied, escrow still allowed" $?
+    # Ubuntu moves an unconfined unshare into the unprivileged_userns profile (no
+    # capabilities), so it cannot map root or make a mount namespace; escrow-enter can.
+    ! unshare -Urm true 2>/dev/null && run -- true >/dev/null 2>&1
+    res "plain unshare cannot build a sandbox (no mount namespace), escrow still can" $?
 fi
 
 printf '\n\033[1mResult: %d passed, %d failed, %d skipped\033[0m\n' $PASS $FAIL $SKIP

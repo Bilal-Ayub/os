@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Escrow demos
+GenericName=Run every Escrow OS demo
+Comment=Run every demo and feature check that ships with Escrow OS, then show one summary
+Exec=xfce4-terminal --title "escrow: all demos" --geometry 110x40 --hold -x escrow-demo
+Icon=escrow-os
+Terminal=false
+Categories=System;Security;
+Keywords=escrow;demo;test;agent;
